@@ -42,8 +42,7 @@ from datetime import datetime
 PORT = int(os.environ.get("CUSHION_PORT", "34410"))
 CUSHION_S = float(os.environ.get("CUSHION_S", "15"))
 FILL_MAX_S = float(os.environ.get("CUSHION_FILL_MAX_S", "25"))  # start anyway after this long, with whatever is held
-PRIME_S = 1.0          # sent at once so Plex sees the stream headers and starts probing while the rest fills
-MAX_EXTRA_S = 30.0     # reserve above CUSHION_S + this is trimmed (clock drift from PCR jumps)
+PRIME_S = float(os.environ.get("CUSHION_PRIME_S", "4"))  # sent at once so Plex can probe the stream while the reserve fills
 XT_HOST = os.environ.get("CUSHION_UPSTREAM", "http://link4tv.cc:80")  # override only for tests
 ENV = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../stacks/threadfin/.env")
 DIR = os.path.expanduser("~/logs/livetv-cushion")
@@ -220,8 +219,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         target = PRIME_S
                 else:
                     target = play_start_media + (now - play_start_wall)
-                    # trim a reserve that grew too big (PCR jumps make the media clock under-count)
-                    if up.media - target > CUSHION_S + MAX_EXTRA_S:
+                    # Anything beyond the reserve goes out at once: Plex gets the provider's tune-in
+                    # burst to start up on (pacing it at 1x made start-up ~17 s slower on Nov 28),
+                    # and we stay CUSHION_S behind the provider, not further.
+                    if up.media - target > CUSHION_S:
                         play_start_wall -= (up.media - target) - CUSHION_S
                         target = play_start_media + (now - play_start_wall)
                 # release every chunk whose media position is due

@@ -21,6 +21,9 @@ import csv, os, re, subprocess, sys, time, hashlib
 from datetime import datetime
 
 PORT = os.environ.get("TAP_PORT", "80")     # Plex's transcoder follows Threadfin's redirect to the provider's video server on :80
+# Delay cushion (#87, Nov 28): cushioned channels reach Plex from production:34410, a LAN host, so that one
+# LAN peer is watched too. Its bytes are what Plex actually receives (the provider side is in the cushion's own log).
+CUSHION_PEER = os.environ.get("TAP_CUSHION_PEER", "192.168.0.21:34410")
 PRIVATE = re.compile(r"^(10\.|192\.168\.|127\.|172\.(1[6-9]|2\d|3[01])\.|\[?::)")
 LOGDIR = os.environ.get("TAP_LOGDIR", os.path.expanduser("~/logs/livetv-session-tap"))
 MAX_BYTES = 200 * 1024 * 1024          # rotate at 200 MB, keep 1 old file
@@ -30,7 +33,8 @@ STOP = os.path.join(LOGDIR, "STOP")
 def snapshot():
     """Return {conn_id: (bytes_received, rtt_ms, retrans_total, unacked)} for outbound :80 connections to non-LAN hosts."""
     out = {}
-    r = subprocess.run(["ss", "-tinH", "state", "established", "(", "dport", "=", ":" + PORT, ")"],
+    cport = ":" + CUSHION_PEER.rsplit(":", 1)[1] if CUSHION_PEER else ":" + PORT
+    r = subprocess.run(["ss", "-tinH", "state", "established", "(", "dport", "=", ":" + PORT, "or", "dport", "=", cport, ")"],
                        capture_output=True, text=True)
     lines = r.stdout.splitlines()
     # ss prints the socket line, then an indented info line
@@ -39,7 +43,7 @@ def snapshot():
         if len(head) < 4:
             continue
         local, peer = head[2], head[3]
-        if PRIVATE.match(peer):
+        if PRIVATE.match(peer) and not (CUSHION_PEER and peer == CUSHION_PEER):
             continue
         cid = hashlib.sha1((local + peer).encode()).hexdigest()[:6]
         m = re.search(r"bytes_received:(\d+)", info)
