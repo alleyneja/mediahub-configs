@@ -28,6 +28,16 @@ USERNAME = os.environ["IPTV_USERNAME"]
 PASSWORD = os.environ["IPTV_PASSWORD"]
 HOST = "http://link4tv.cc:80"
 OUTPUT = "/srv/docker/threadfin/conf/live_only.m3u"
+# Always-direct copy for the measurement scripts (livetv-provider-ab.py etc.), which must
+# pull from the provider itself even when Threadfin's copy goes through the cushion.
+DIRECT_OUTPUT = "/srv/docker/threadfin/conf/live_only_direct.m3u"
+# Delay-cushion trial (#87, 2026-11-28): when set (e.g. http://192.168.0.21:34410), Threadfin's
+# playlist points Plex at scripts/livetv-cushion.py, which holds ~15 s of video and feeds Plex at
+# playback speed, so the provider's routine 8-14 s silences never reach Plex. Empty = Plex goes
+# straight to the provider (the pre-trial setup). Set in .env, then rerun this script and restart Threadfin.
+CUSHION_BASE = os.environ.get("CUSHION_BASE", "").rstrip("/")
+# Optional first-test limit: comma-separated tvg-ids that go through the cushion; empty = all channels.
+CUSHION_ONLY = {x.strip().lower() for x in os.environ.get("CUSHION_ONLY", "").split(",") if x.strip()}
 
 # Refuse to publish a lineup smaller than this. The provider can answer 200 OK with an
 # empty or truncated stream list (expired auth, upstream hiccup); without this floor the
@@ -200,8 +210,10 @@ skipped = 0
 
 print(f"Writing curated M3U to {OUTPUT}...")
 tmp_fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(OUTPUT), suffix=".m3u.tmp")
-with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+dtmp_fd, dtmp_path = tempfile.mkstemp(dir=os.path.dirname(OUTPUT), suffix=".m3u.tmp")
+with os.fdopen(tmp_fd, "w", encoding="utf-8") as f, os.fdopen(dtmp_fd, "w", encoding="utf-8") as d:
     f.write("#EXTM3U\n")
+    d.write("#EXTM3U\n")
     for s in streams:
         name = s.get("name", "")
         stream_id = s.get("stream_id", "")
@@ -228,21 +240,27 @@ with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
             include = True
 
         if include:
-            url = f"{HOST}/{USERNAME}/{PASSWORD}/{stream_id}.ts"
-            f.write(f'#EXTINF:-1 tvg-id="{epg_id}" tvg-name="{name}" tvg-logo="{logo}" group-title="{group}",{name}\n')
-            f.write(f"{url}\n")
+            direct = f"{HOST}/{USERNAME}/{PASSWORD}/{stream_id}.ts"
+            cushioned = CUSHION_BASE and (not CUSHION_ONLY or (epg_id or "").lower() in CUSHION_ONLY)
+            url = f"{CUSHION_BASE}/x/{stream_id}.ts" if cushioned else direct
+            extinf = f'#EXTINF:-1 tvg-id="{epg_id}" tvg-name="{name}" tvg-logo="{logo}" group-title="{group}",{name}\n'
+            f.write(f"{extinf}{url}\n")
+            d.write(f"{extinf}{direct}\n")
             kept += 1
         else:
             skipped += 1
 
 if kept < MIN_CHANNELS:
     os.unlink(tmp_path)
+    os.unlink(dtmp_path)
     raise SystemExit(
         f"ABORT: only {kept} channels matched (minimum {MIN_CHANNELS}). "
         f"Existing {OUTPUT} left untouched."
     )
 
 os.chmod(tmp_path, 0o664)
+os.chmod(dtmp_path, 0o664)
+os.replace(dtmp_path, DIRECT_OUTPUT)
 os.replace(tmp_path, OUTPUT)
 
-print(f"Done. {kept} channels kept, {skipped} skipped.")
+print(f"Done. {kept} channels kept, {skipped} skipped. Cushion: {CUSHION_BASE or 'off (direct)'}.")

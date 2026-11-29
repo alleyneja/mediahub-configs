@@ -233,7 +233,7 @@ def compare(pairs, seconds, xtreme_busy_ok=0, dl_busy_ok=0):
     env = load_env()
     xt_user, xt_pw = env["IPTV_USERNAME"], env["IPTV_PASSWORD"]
     dl_user, dl_pw = env["DL_USERNAME"], env["DL_PASSWORD"]
-    xt = m3u_urls(f"{CONF}/live_only.m3u")
+    xt = m3u_urls(f"{CONF}/live_only_direct.m3u")  # never the cushion URLs
     dl = m3u_urls(f"{CONF}/dl_live.m3u")
     for label, xn, dn in pairs:
         if os.path.exists(os.path.join(LOGDIR, "STOP")):
