@@ -143,7 +143,8 @@ def write_load(row):
 # log (it timestamps blips to the second; our 10 s poll misses them); (3) the client reports "stopped" within 20 s of a buffering report
 # (the Playback Error screen: Plex logs "Client stopped playback"); (4) slow resume: after a pause of RESUME_MIN_PAUSE s or more the
 # viewer is not playing again RESUME_SLOW s after resuming; (6) the client reports "stopped" with no buffering report but within 25 s of a video
-# segment that took SLOW_SEG_MS+ to deliver (a feed stall that the app did not ride out). A session that drops out of Plex's list keeps its state for VANISH_GRACE s
+# segment that took SLOW_SEG_MS+ to deliver (a feed stall that the app did not ride out); (7) start-up failure: buffering in the first 15 s
+# followed within 20 s by "stopped" (the app never got going). A session that drops out of Plex's list keeps its state for VANISH_GRACE s
 # (the app replaces the session on a re-tune), so a missed poll or a vanished session still counts as "still buffering/not playing yet".
 # One notice per device per kind per 15 min.
 INCIDENT_DIR = os.environ.get("VIEWER_INCIDENTS", os.path.expanduser("~/logs/livetv-incidents"))
@@ -360,6 +361,7 @@ class Incidents:
     def __init__(self, live=True):
         self.live = live                                       # False = replay/test: build messages but never snapshot or post
         self.streak, self.last, self.joined, self.blips, self.alias, self.slow = {}, {}, {}, {}, {}, {}
+        self.sbuf = {}                                         # cid -> time of the last start-up buffering report (progress < 15 s)
         self.dev = {}                                          # device -> {bstart, pstart, resume, lastseen, m}
         self.pos = self.ino = None
         self.out = []
@@ -509,7 +511,8 @@ class Incidents:
                 continue
             if state == "buffering":
                 if prog < 15000:
-                    continue                                       # normal start-up buffering in the first 15 s of a stream
+                    self.sbuf[cid] = ts                            # normal start-up buffering, unless the app then gives up (7)
+                    continue
                 if not L or (ts - L[-1]).total_seconds() >= 3:
                     L.append(ts)
                 L[:] = [t for t in L if (ts - t).total_seconds() <= 120]
@@ -526,6 +529,13 @@ class Incidents:
                     self._fire(dev, m, ts, now_dt, ld, "playback STOPPED at %s, %d s after buffering (likely the Playback Error screen)" % (ts.strftime("%H:%M:%S"), (ts - L[-1]).total_seconds()),
                                self._ctx(dev, m, meta, now_dt) if hit else "")
                 L.clear()
+            elif state == "stopped" and prog < 15000 and cid in self.sbuf and 0 <= (ts - self.sbuf[cid]).total_seconds() <= 20:
+                # (7) start-up failure (Nov 29, Jo's 49ers tunes): the app played the first second or two, buffered, and stopped.
+                # A channel change while loading looks the same, so the wording allows for it; cooldown limits surfing noise.
+                if self._cool((dev, "startfail"), ts.timestamp()):
+                    self._fire(dev, m, ts, now_dt, ld, "FAILED TO START: played %.1f s, buffered, then stopped at %s (Playback Error, or a channel change while loading)"
+                               % (prog / 1000, ts.strftime("%H:%M:%S")), (self._ctx(dev, m, meta, now_dt) if hit else "") + self._pause_note(dev, ts))
+                self.sbuf.pop(cid, None)
             elif state == "stopped" and prog >= 15000:             # (6) the app gave up with no buffering report (Nov 26 20:35: feed stalled ~8 s, a home Fire TV went straight to Playback Error)
                 sg = self.slow.get(cid[:8])
                 if sg and 0 <= (ts - sg[0]).total_seconds() <= 25 and self._cool((dev, "slowstop"), ts.timestamp()):
