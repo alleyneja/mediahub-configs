@@ -40,7 +40,9 @@ import uuid
 from datetime import datetime
 
 PORT = int(os.environ.get("CUSHION_PORT", "34410"))
-CUSHION_S = float(os.environ.get("CUSHION_S", "15"))
+# 20, not 15 (Nov 29): on lumpy channels (Fox News) the reserve sawtooths and averaged ~10 s against a 15 s target,
+# dipping to 0.9 s under an 11 s provider silence. A 20 s target keeps the typical reserve near 15 s.
+CUSHION_S = float(os.environ.get("CUSHION_S", "20"))
 FILL_MAX_S = float(os.environ.get("CUSHION_FILL_MAX_S", "25"))  # start anyway after this long, with whatever is held
 RATE_WIN_S = 120.0     # input byte rate is averaged over this long
 CORRECT_S = 60.0      # a reserve that is off by N s is corrected over roughly this many seconds
