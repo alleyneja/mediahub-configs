@@ -25,7 +25,7 @@ from datetime import datetime
 DIR = os.environ.get("PROBE_LOGDIR", os.path.expanduser("~/logs/livetv-idle-probe"))
 CSV = os.path.join(DIR, "probe.csv")
 STOP = os.path.join(DIR, "STOP")
-M3U = "/srv/docker/threadfin/conf/data/MLXG7IZI17KCJ5IPBDCN.m3u"
+M3U = "/srv/docker/threadfin/conf/live_only_direct.m3u"   # always the provider URLs; Threadfin's copy now holds cushion URLs
 TVG_ID = os.environ.get("PROBE_TVG_ID", "nbcwesh.us")   # default = the old sampler's channel (WESH); PROBE_TVG_ID=espn.us etc. for a game-time run
 QUIET_SECS = int(os.environ.get("PROBE_QUIET_SECS", "300"))   # idle needed after a viewer was last seen
 ON_SECS = int(os.environ.get("PROBE_ON_SECS", "180"))      # hold the stream this long ...
