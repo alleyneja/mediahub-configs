@@ -43,7 +43,11 @@ PORT = int(os.environ.get("CUSHION_PORT", "34410"))
 # 20, not 15 (Nov 29): on lumpy channels (Fox News) the reserve sawtooths and averaged ~10 s against a 15 s target,
 # dipping to 0.9 s under an 11 s provider silence. A 20 s target keeps the typical reserve near 15 s.
 CUSHION_S = float(os.environ.get("CUSHION_S", "20"))
-FILL_MAX_S = float(os.environ.get("CUSHION_FILL_MAX_S", "25"))  # start anyway after this long, with whatever is held
+# 4, not 25 (Nov 29): a Fire TV plays the PRIME_S of video, shows "buffering", and stops with Playback Error about
+# 4 s later. Holding the stream until CUSHION_S was in hand (13-25 s at a 20 s target) killed every tune whose
+# fill ran long: Plex log 15:30:59 first segments, 15:31:03 buffering, 15:31:07 client stopped. So play starts
+# 4 s after connect, and the reserve is what Xtreme's tune-in burst already delivered (typically 10-20 s).
+FILL_MAX_S = float(os.environ.get("CUSHION_FILL_MAX_S", "4"))
 RATE_WIN_S = 120.0     # input byte rate is averaged over this long
 CORRECT_S = 60.0      # a reserve that is off by N s is corrected over roughly this many seconds
 PRIME_S = float(os.environ.get("CUSHION_PRIME_S", "4"))  # sent at once so Plex can probe the stream while the reserve fills
@@ -262,7 +266,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 held = up.in_bytes - state["sent_bytes"]
                 reserve = held / rate
                 state["reserve_s"] = reserve
-                factor = min(1.25, max(0.95, 1 + (reserve - CUSHION_S) / CORRECT_S))
+                factor = min(1.25, max(1.0, 1 + (reserve - CUSHION_S) / CORRECT_S))  # never slower than real time: the player has only a few seconds in hand at start
                 budget += rate * factor * dt
                 if reserve > CUSHION_S + 3:       # e.g. a catch-up burst bigger than the reserve needs
                     budget += held - CUSHION_S * rate
