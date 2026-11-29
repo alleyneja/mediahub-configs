@@ -49,6 +49,9 @@ XT_HOST = os.environ.get("CUSHION_UPSTREAM", "http://link4tv.cc:80")  # override
 ENV = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../stacks/threadfin/.env")
 DIR = os.path.expanduser("~/logs/livetv-cushion")
 SECONDS_CSV = os.path.join(DIR, "seconds.csv")
+# in_media_s / out_media_s: video seconds received / sent this second by the stream's PCR clock. With in_kB they
+# tell a provider slowdown (both fall) from a low-bitrate stretch of the channel (kB fall, media keeps pace).
+SECONDS_FIELDS = ["ts", "conn", "stream_id", "in_kB", "out_kB", "reserve_s", "note", "in_media_s", "out_media_s"]
 SESSIONS_CSV = os.path.join(DIR, "sessions.csv")
 MAX_BYTES = 200 * 1024 * 1024
 _csv_lock = threading.Lock()
@@ -157,7 +160,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         up.start()
         conn = uuid.uuid4().hex[:6]
         t0 = time.monotonic()
-        rows, sec = [], {"in0": 0, "out": 0, "note": "connect"}
+        rows, sec = [], {"in0": 0, "out": 0, "m0": 0.0, "sm0": 0.0, "note": "connect"}
         sec_t = int(time.time())
         state = {"sent_media": 0.0, "sent_bytes": 0, "reserve_s": 0.0, "fill_s": None, "underruns": 0,
                  "min_reserve": None, "mode": "cushion", "end": "", "in_underrun": False}
@@ -168,12 +171,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             while sec_t < t or force:
                 rows.append([datetime.fromtimestamp(sec_t).strftime("%Y-%m-%d %H:%M:%S"), conn, sid,
                              round((up.in_bytes - sec["in0"]) / 1024), round(sec["out"] / 1024),
-                             round(state["reserve_s"], 1), sec["note"]])
-                sec.update(in0=up.in_bytes, out=0, note="")
+                             round(state["reserve_s"], 1), sec["note"],
+                             round(up.media - sec["m0"], 2), round(state["sent_media"] - sec["sm0"], 2)])
+                sec.update(in0=up.in_bytes, out=0, m0=up.media, sm0=state["sent_media"], note="")
                 sec_t += 1
                 force = False
             if len(rows) >= 30:
-                append_csv(SECONDS_CSV, ["ts", "conn", "stream_id", "in_kB", "out_kB", "reserve_s", "note"], rows)
+                append_csv(SECONDS_CSV, SECONDS_FIELDS, rows)
                 rows = []
 
         def send(chunk, pos):
@@ -290,7 +294,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 tick(force=True)
             except Exception:  # noqa: BLE001
                 pass
-            append_csv(SECONDS_CSV, ["ts", "conn", "stream_id", "in_kB", "out_kB", "reserve_s", "note"], rows)
+            append_csv(SECONDS_CSV, SECONDS_FIELDS, rows)
             append_csv(SESSIONS_CSV,
                        ["start", "seconds", "conn", "stream_id", "mode", "fill_s", "underruns", "min_reserve_s",
                         "longest_provider_silence_s", "end"],
