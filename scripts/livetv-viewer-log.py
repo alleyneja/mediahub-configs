@@ -260,6 +260,48 @@ def path_loss(addr):
     return {"pct": 100.0 * best[1] / best[0], "rtt": best[2]}
 
 
+UPLOAD_KEY = os.path.expanduser("~/.ssh/upload_status_ed25519")
+PROD = "192.168.0.21"
+
+
+def upload_now(meta=None):
+    """Household upload at this minute. Production runs the downloaders and the line's speed tests, so ask it.
+    The key can only run scripts/upload-status.py (forced command on production). Plex's own upload to remote
+    viewers comes from this server's session list. Returns None when production can't be asked."""
+    if not os.path.exists(UPLOAD_KEY):
+        return None
+    try:
+        out = subprocess.run(["ssh", "-i", UPLOAD_KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", PROD],
+                             capture_output=True, text=True, timeout=8).stdout.strip().splitlines()
+        st = json.loads(out[-1])
+    except Exception:
+        return None
+    try:
+        meta = meta if meta is not None else fetch(token())
+        plex_kbps = sum(int((m.get("Session") or {}).get("bandwidth") or 0) for m in meta if not (m.get("Player") or {}).get("local"))
+    except Exception:
+        plex_kbps = None
+    st["plex_remote_kbps"] = plex_kbps
+    return st
+
+
+def upload_line(st):
+    """('Upload: ...' text, share of measured capacity in use or None)."""
+    if not st or "qbit_tx_kbps" not in st:
+        return "Upload: not available (production did not answer).", None
+    q = (st.get("qbit_tx_kbps") or 0) + (st.get("sab_tx_kbps") or 0)
+    p = st.get("plex_remote_kbps")
+    total = q + (p or 0)
+    cap = st.get("up_cap_mbps") or st.get("up_mbps")
+    txt = "Upload: torrents %.1f Mbps, Plex to remote viewers %s, total %.1f Mbps" % (
+        q / 1000, ("%.1f Mbps" % (p / 1000)) if p is not None else "?", total / 1000)
+    share = None
+    if cap and cap >= 5:   # a speed test run while the pipe was busy reads far too low (Nov 28 09:30: 1.3 Mbps); don't divide by that
+        share = 100.0 * total / 1000 / cap
+        txt += " of about %.0f Mbps (best speed test this week), %.0f%% in use" % (cap, share)
+    return txt + ".", share
+
+
 def verdict(streams, load_row, remote=False, loss=None):
     try:
         cpu, gpu, enc = float(load_row[1] or 0), float(load_row[2] or 0), float(load_row[3] or 0)
@@ -290,11 +332,16 @@ def build_message(m, now_dt, load_row, streams, folder, headline, extra=""):
     p, t = m.get("Player", {}), m.get("TranscodeSession", {}) or {}
     feeds = ", ".join("%.0f kB/s%s" % (mean, (", longest silent gap %d s at %s" % (gap, gs)) if gap >= 8 else "") for mean, gap, gs in streams) or "none seen"
     spd = ("%.1f" % float(t["speed"])) if t.get("speed") not in (None, "") else "?"
-    return ("Live TV: %s (%s) on \"%s\": %s.%s\nFeed into r9: %s. r9: CPU %s%%, GPU %s%%. Transcode %s x real time.\nVerdict: %s.\nSnapshot on r9: %s" % (
-        p.get("title", "?"), "remote" if not p.get("local") else "home network", (m.get("title") or "?")[:40], headline, extra, feeds,
-        load_row[1] if len(load_row) > 1 else "?", load_row[2] if len(load_row) > 2 and load_row[2] != "" else "?", spd, verdict(streams, load_row, not p.get("local"), path_loss(p.get("remotePublicAddress") or p.get("address")) if not p.get("local") else None),
+    remote = not p.get("local")
+    up_txt, up_share = upload_line(upload_now()) if remote else ("", None)
+    v = verdict(streams, load_row, remote, path_loss(p.get("remotePublicAddress") or p.get("address")) if remote else None)
+    if up_share is not None and up_share >= 80:
+        v += ". NOTE: the home upload was %.0f%% full at this minute, which by itself can starve a remote viewer" % up_share
+    return ("Live TV: %s (%s) on \"%s\": %s.%s\nFeed into r9: %s. r9: CPU %s%%, GPU %s%%. Transcode %s x real time.\n%sVerdict: %s.\nSnapshot on r9: %s" % (
+        p.get("title", "?"), "remote" if remote else "home network", (m.get("title") or "?")[:40], headline, extra, feeds,
+        load_row[1] if len(load_row) > 1 else "?", load_row[2] if len(load_row) > 2 and load_row[2] != "" else "?", spd,
+        (up_txt + "\n") if up_txt else "", v,
         folder.replace(os.path.expanduser("~"), "~")))
-
 
 def post_discord(msg):
     for path, var in WEBHOOKS:

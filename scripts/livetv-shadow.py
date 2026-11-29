@@ -21,12 +21,14 @@ How it knows what is being watched:
 
 Digitalizard allows ONE connection, and the A/B test once knocked a real viewer off it.
 Rules that protect a viewer:
-  * never starts if a viewer tuned a Digitalizard channel during this viewing period,
-    or if DL already reports an active connection
+  * never starts if a viewer tuned a Digitalizard channel during this viewing period (at
+    startup: the last 6 h), or while the A/B cron is mid-pull
   * stops at once when Threadfin shows a new Digitalizard tune
-  * after any drop: waits for the provider to clear our old connection, then checks
-    active_cons; if someone else holds the slot it gives up instead of reconnecting
-    (a reconnect could kick the viewer)
+  * a nonzero DL active_cons alone does NOT block it: DL keeps counting our own dropped
+    connection for up to an hour (seen twice on Nov 28, costing ~2 h of coverage). The
+    real signals are a viewer's DL tune in Threadfin's log, and the A/B cron's flock,
+    which this holds while shadowing.
+  * after a drop it reconnects unless a viewer is on a DL channel
 The 15-minute A/B cron skips while this holds the DL slot (it sees DL busy), which also
 keeps Xtreme's 2nd slot free during viewing.
 
@@ -39,9 +41,11 @@ Usage:  livetv-shadow.py              run forever (systemd on production, needs 
         livetv-shadow.py --summary    sessions, stalls, coverage
 """
 import csv
+import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -55,6 +59,7 @@ DIR = os.path.expanduser("~/logs/livetv-shadow")
 SECONDS_CSV = os.path.join(DIR, "seconds.csv")
 SESSIONS_CSV = os.path.join(DIR, "sessions.csv")
 STOP = os.path.join(DIR, "STOP")
+AB_LOCK = "/tmp/livetv-provider-ab.lock"  # the 15-min A/B cron runs under flock -n on this; holding it keeps the cron out
 PLEX = "http://192.168.0.22:32400/status/sessions"
 DL_HOST = "http://zfiqyzhr.lzrdns3.com"
 UA = "VLC/3.0.20 LibVLC/3.0.20"  # Digitalizard resets curl/urllib default UAs
@@ -153,6 +158,8 @@ class Shadow(threading.Thread):
         self.env, self.xname, self.dname, self.url = env, xname, dname, url
         self.stop_ev = threading.Event()
         self.reconnects = 0
+        self.ghost_overrides = 0
+        self.viewer_on_dl = False  # set by the controller every poll
         self.end_reason = ""
         self.per_sec = []  # (t, bytes, media_s) per wall second, for the session summary
         self.started = time.time()
@@ -222,11 +229,15 @@ class Shadow(threading.Thread):
                     busy = dl_active_cons(self.env)
                 except Exception:  # noqa: BLE001
                     busy = 1
-                if busy:
+                if busy and self.viewer_on_dl:
                     self.stop("dl_slot_taken_after_drop")
                     break
+                if busy:
+                    # Nobody tuned a Digitalizard channel, so the count is our own dropped connection
+                    # that DL keeps counting for up to an hour (Nov 28: twice). Reconnect anyway.
+                    self.ghost_overrides += 1
                 self.reconnects += 1
-                sec_note = "reconnect"
+                sec_note = "reconnect_ghost" if busy else "reconnect"
         t = int(time.time())
         while sec_t <= t:
             flush_second(sec_t)
@@ -263,15 +274,27 @@ class Shadow(threading.Thread):
         last = datetime.fromtimestamp(ps[-1][0]).strftime("%Y-%m-%d %H:%M:%S")
         append_csv(SESSIONS_CSV,
                    ["start", "end", "seconds", "xtreme_channel", "dl_channel", "stall_events", "stall_s",
-                    "stall_times", "longest_gap_s", "gaps_8s", "mean_kBps", "reconnects", "end_reason"],
+                    "stall_times", "longest_gap_s", "gaps_8s", "mean_kBps", "reconnects", "end_reason", "ghost_overrides"],
                    [[first, last, len(ps), self.xname, self.dname, stalls, stall_s, " ".join(stall_times),
                      longest, gaps, round(sum(b for _, b, _ in ps) / 1024 / len(ps)), self.reconnects,
-                     self.end_reason or "ended"]])
+                     self.end_reason or "ended", self.ghost_overrides]])
         say(f"session end {self.xname} -> {self.dname}: {len(ps)} s, stalls={stalls} ({stall_s} s), "
             f"longest gap {longest} s, reconnects {self.reconnects}, {self.end_reason}")
 
 
 def run():
+    state = {}
+    try:
+        _run(state)
+    finally:  # systemd stop/restart: close the pull cleanly so its session summary is written
+        sh = state.get("shadow")
+        if sh and sh.is_alive():
+            sh.stop("service_stopped")
+            sh.join(30)
+
+
+def _run(state):
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     env = load_env()
     cmap = channel_map()
     map_loaded = time.time()
@@ -281,6 +304,8 @@ def run():
     shadow = None
     last_dl_check = 0
     last_wait_msg = ""
+    first_poll = True
+    lock_fd = None
     while True:
         if os.path.exists(STOP) or datetime.now() >= END:
             if shadow:
@@ -304,6 +329,9 @@ def run():
             # viewing period starts at the earliest tune in the last 2 minutes.
             recent = [h[0] for h in hist if (datetime.now() - h[0]).total_seconds() < 120]
             period_start = min(recent or [datetime.now()])
+            if first_poll:  # a session already running at startup may have begun hours ago
+                period_start = datetime.fromtimestamp(time.time() - 6 * 3600)
+        first_poll = False
         if not viewers:
             period_start = None
         period = [h for h in hist if period_start and h[0] >= period_start]
@@ -316,6 +344,7 @@ def run():
 
         # stop conditions
         if shadow:
+            shadow.viewer_on_dl = dl_viewer
             reason = None
             if not shadow.is_alive():
                 shadow = None
@@ -333,6 +362,9 @@ def run():
                 shadow = None
                 if reason in ("viewer_tuned_dl", "viewer_on_dl"):
                     say(f"yielding DL slot: {reason}")
+        if not shadow and lock_fd is not None:
+            lock_fd.close()  # releases the A/B cron lock
+            lock_fd = None
 
         # start conditions
         if not shadow and viewers and current and not dl_viewer and current[1] in cmap:
@@ -343,17 +375,30 @@ def run():
                 except Exception as e:  # noqa: BLE001
                     say(f"DL API error: {e}")
                     busy = 1
-                if busy:
-                    msg = f"want to shadow {current[1]} but DL reports {busy} active connection(s); waiting"
-                    if msg != last_wait_msg:  # log once per state, not every 30 s
+                # Hold the A/B cron's lock while shadowing: if the cron is mid-pull it owns the
+                # DL slot for real, so wait; otherwise the cron stays out until we finish.
+                lock_fd = open(AB_LOCK, "a")
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    lock_fd.close()
+                    lock_fd = None
+                    msg = "A/B cron is mid-pull and holds the DL slot; waiting"
+                    if msg != last_wait_msg:
                         say(msg)
                         last_wait_msg = msg
                 else:
+                    # No viewer tuned DL this period (checked above) and the A/B cron isn't
+                    # running, so a nonzero count is our own earlier connection, which DL keeps
+                    # counting for up to an hour after a drop. Start anyway.
                     last_wait_msg = ""
                     dname, url = cmap[current[1]]
                     shadow = Shadow(env, current[1], dname, url)
+                    shadow.viewer_on_dl = dl_viewer
                     shadow.start()
-                    say(f"shadowing {current[1]} -> {dname} ({viewers} live viewer(s))")
+                    ghost = f", DL count {busy} treated as our own stale connection" if busy else ""
+                    say(f"shadowing {current[1]} -> {dname} ({viewers} live viewer(s){ghost})")
+        state["shadow"] = shadow
         time.sleep(POLL)
 
 
