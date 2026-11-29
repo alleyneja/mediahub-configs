@@ -42,6 +42,8 @@ from datetime import datetime
 PORT = int(os.environ.get("CUSHION_PORT", "34410"))
 CUSHION_S = float(os.environ.get("CUSHION_S", "15"))
 FILL_MAX_S = float(os.environ.get("CUSHION_FILL_MAX_S", "25"))  # start anyway after this long, with whatever is held
+RATE_WIN_S = 120.0     # input byte rate is averaged over this long
+CORRECT_S = 60.0      # a reserve that is off by N s is corrected over roughly this many seconds
 PRIME_S = float(os.environ.get("CUSHION_PRIME_S", "4"))  # sent at once so Plex can probe the stream while the reserve fills
 XT_HOST = os.environ.get("CUSHION_UPSTREAM", "http://link4tv.cc:80")  # override only for tests
 ENV = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../stacks/threadfin/.env")
@@ -157,15 +159,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         t0 = time.monotonic()
         rows, sec = [], {"in0": 0, "out": 0, "note": "connect"}
         sec_t = int(time.time())
-        state = {"sent_media": 0.0, "fill_s": None, "underruns": 0, "min_reserve": None, "mode": "cushion", "end": ""}
+        state = {"sent_media": 0.0, "sent_bytes": 0, "reserve_s": 0.0, "fill_s": None, "underruns": 0,
+                 "min_reserve": None, "mode": "cushion", "end": "", "in_underrun": False}
 
         def tick(force=False):
             nonlocal sec_t, rows
             t = int(time.time())
             while sec_t < t or force:
-                reserve = up.media - state["sent_media"]
                 rows.append([datetime.fromtimestamp(sec_t).strftime("%Y-%m-%d %H:%M:%S"), conn, sid,
-                             round((up.in_bytes - sec["in0"]) / 1024), round(sec["out"] / 1024), round(reserve, 1), sec["note"]])
+                             round((up.in_bytes - sec["in0"]) / 1024), round(sec["out"] / 1024),
+                             round(state["reserve_s"], 1), sec["note"]])
                 sec.update(in0=up.in_bytes, out=0, note="")
                 sec_t += 1
                 force = False
@@ -173,9 +176,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 append_csv(SECONDS_CSV, ["ts", "conn", "stream_id", "in_kB", "out_kB", "reserve_s", "note"], rows)
                 rows = []
 
-        def send(chunk):
+        def send(chunk, pos):
             self.wfile.write(chunk)
             sec["out"] += len(chunk)
+            state["sent_bytes"] += len(chunk)
+            state["sent_media"] = pos
 
         try:
             # wait for the provider to answer before committing to a 200
@@ -190,11 +195,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
 
-            # 1) prime: ~1 s of media at once so Plex can probe the stream
-            # 2) fill: hold until CUSHION_S is in hand (or FILL_MAX_S passes)
-            # 3) play: release at 1x on the media clock
-            play_start_wall = None
-            play_start_media = 0.0
+            # 1) prime: PRIME_S of video at once so Plex can start up on it
+            # 2) fill: hold until CUSHION_S is in hand (by the stream's PCR clock) or FILL_MAX_S passes
+            # 3) play: paced by BYTES, not by PCR. The PCR clock miscounts on some channels (Nov 28:
+            #    FS1 read 1.8x real time, and ESPN drained a 15 s reserve to 6 s in 4 min), so after
+            #    the fill the release rate is the measured input byte rate, nudged to hold the reserve
+            #    at CUSHION_S. A provider silence drains the reserve at the stream's normal rate.
+            playing = False
+            rate0 = None          # bytes per media second at fill time (initial rate estimate)
+            hist = collections.deque()  # (t, total input bytes) for the rolling input rate
+            budget = 0.0
+            last = time.monotonic()
             while True:
                 with up.cv:
                     up.cv.wait(timeout=0.2)
@@ -203,51 +214,72 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         break
                 tick()
                 now = time.monotonic()
+                dt, last = min(now - last, 1.0), now
                 if state["mode"] == "cushion" and not up.pcr_seen and now - t0 > 4:
-                    state["mode"] = "passthrough"  # can't time it, so don't hold it
+                    state["mode"] = "passthrough"  # can't time the fill, so don't hold it
                     sec["note"] = "no_pcr_passthrough"
                 if state["mode"] == "passthrough":
-                    target = float("inf")
-                elif play_start_wall is None:
-                    held = up.media - state["sent_media"]
-                    if held >= CUSHION_S or now - t0 >= FILL_MAX_S:
+                    while True:
+                        with up.cv:
+                            if not up.q:
+                                break
+                            pos, chunk = up.q.popleft()
+                        send(chunk, pos)
+                    continue
+                if not playing:
+                    held_media = up.media - state["sent_media"]
+                    state["reserve_s"] = held_media
+                    if held_media >= CUSHION_S or now - t0 >= FILL_MAX_S:
+                        playing = True
                         state["fill_s"] = round(now - t0, 1)
-                        play_start_wall, play_start_media = now, state["sent_media"]
                         sec["note"] = f"playing_after_{state['fill_s']}s"
-                        target = play_start_media
+                        rate0 = up.in_bytes / max(up.media, 1.0)
+                        play_t = now
+                        held = up.in_bytes - state["sent_bytes"]
+                        budget = max(0.0, held - CUSHION_S * rate0)  # surplus beyond the reserve goes now
                     else:
-                        target = PRIME_S
+                        while True:  # prime
+                            with up.cv:
+                                if not up.q or up.q[0][0] > PRIME_S:
+                                    break
+                                pos, chunk = up.q.popleft()
+                            send(chunk, pos)
+                        continue
+                hist.append((now, up.in_bytes))
+                while hist and now - hist[0][0] > RATE_WIN_S:
+                    hist.popleft()
+                if now - play_t >= 30 and hist[-1][0] - hist[0][0] >= 20:
+                    rate = (hist[-1][1] - hist[0][1]) / (hist[-1][0] - hist[0][0])
                 else:
-                    target = play_start_media + (now - play_start_wall)
-                    # Anything beyond the reserve goes out at once: Plex gets the provider's tune-in
-                    # burst to start up on (pacing it at 1x made start-up ~17 s slower on Nov 28),
-                    # and we stay CUSHION_S behind the provider, not further.
-                    if up.media - target > CUSHION_S:
-                        play_start_wall -= (up.media - target) - CUSHION_S
-                        target = play_start_media + (now - play_start_wall)
-                # release every chunk whose media position is due
+                    rate = rate0
+                rate = max(rate, 50_000.0)
+                held = up.in_bytes - state["sent_bytes"]
+                reserve = held / rate
+                state["reserve_s"] = reserve
+                factor = min(1.25, max(0.95, 1 + (reserve - CUSHION_S) / CORRECT_S))
+                budget += rate * factor * dt
+                if reserve > CUSHION_S + 3:       # e.g. a catch-up burst bigger than the reserve needs
+                    budget += held - CUSHION_S * rate
+                sent_any = False
                 while True:
                     with up.cv:
-                        if not up.q or up.q[0][0] > target:
+                        if not up.q or budget < len(up.q[0][1]):
+                            empty = not up.q
                             break
                         pos, chunk = up.q.popleft()
-                    send(chunk)
-                    state["sent_media"] = pos
-                if play_start_wall is not None and state["mode"] == "cushion":
-                    reserve = up.media - target
-                    if state["min_reserve"] is None or reserve < state["min_reserve"]:
-                        state["min_reserve"] = reserve
-                    if reserve < 0:
-                        # The provider went quiet longer than the cushion. Freeze the clock at the last
-                        # byte we have, so that when data resumes it goes out at 1x from there and the
-                        # provider's catch-up burst rebuilds the reserve, with no extra hold on top.
-                        if not state.get("in_underrun"):
-                            state["underruns"] += 1
-                            sec["note"] = "underrun"
+                    budget -= len(chunk)
+                    send(chunk, pos)
+                    sent_any = True
+                if empty:
+                    budget = min(budget, 0.0)     # no saved-up credit while starved: the catch-up burst refills the reserve
+                    if not state["in_underrun"] and not sent_any:
+                        state["underruns"] += 1
+                        sec["note"] = "underrun"
                         state["in_underrun"] = True
-                        play_start_wall, play_start_media = now, up.media
-                    else:
-                        state["in_underrun"] = False
+                elif sent_any:
+                    state["in_underrun"] = False
+                if state["min_reserve"] is None or reserve < state["min_reserve"]:
+                    state["min_reserve"] = reserve
         except (BrokenPipeError, ConnectionResetError):
             state["end"] = "plex_closed"
         except Exception as e:  # noqa: BLE001
