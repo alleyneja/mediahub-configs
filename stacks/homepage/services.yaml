@@ -123,6 +123,10 @@
         href: https://suwayomi.lan
         description: Manga downloader
         icon: mdi-download
+    - MeTube:
+        href: https://metube.lan
+        description: Video downloader (yt-dlp)
+        icon: metube.png
 - Infrastructure:
     - Portainer:
         href: https://portainer.lan

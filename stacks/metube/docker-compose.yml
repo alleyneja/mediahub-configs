@@ -1,0 +1,38 @@
+# MeTube — browser front-end for yt-dlp (added 2026-11-29). https://metube.lan
+#
+# No published port on purpose: reachable only through Caddy (metube.lan) on
+# mediahub_internal. Docker-published ports bypass UFW (docs: gotcha), so
+# publishing 8081 would expose an unauthenticated downloader to anything that
+# can reach the host. MeTube has NO login of its own — Caddy/LAN/tailnet is
+# the only gate.
+#
+# Finished files land on the NAS (/mnt/media/downloads/metube). State (queue
+# history) and yt-dlp's temp/merge files stay on local NVMe: the mergerfs pool
+# has no mmap (cache.files=off), and partial fragments + ffmpeg merges are
+# write-heavy churn that doesn't belong on NFS.
+#
+# This folder is NOT an *arr download dir — nothing imports from it, and the
+# downloads cleanup procedure should leave it alone (it isn't seeding either).
+services:
+  metube:
+    image: ghcr.io/alexta69/metube:latest
+    container_name: metube
+    environment:
+      TZ: America/Chicago
+      UID: 1000
+      GID: 1000
+      UMASK: "022"
+      DOWNLOAD_DIR: /downloads
+      STATE_DIR: /state
+      TEMP_DIR: /temp
+    volumes:
+      - /mnt/media/downloads/metube:/downloads
+      - /srv/docker/metube/state:/state
+      - /srv/docker/metube/temp:/temp
+    networks:
+      - mediahub_internal
+    restart: unless-stopped
+
+networks:
+  mediahub_internal:
+    external: true

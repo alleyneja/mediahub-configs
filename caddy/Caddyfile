@@ -342,3 +342,9 @@ health.lan {
     tls internal
     respond "OK" 200
 }
+
+# MeTube (yt-dlp web UI), added 2026-11-29. No auth of its own — LAN/tailnet only.
+metube.lan {
+    tls internal
+    reverse_proxy metube:8081
+}

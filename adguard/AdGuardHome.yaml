@@ -309,6 +309,9 @@ filtering:
     - domain: suwayomi.lan
       answer: SERVER_IP_PLACEHOLDER
       enabled: true
+    - domain: metube.lan
+      answer: SERVER_IP_PLACEHOLDER
+      enabled: true
     - domain: aurral.lan
       answer: SERVER_IP_PLACEHOLDER
       enabled: true
