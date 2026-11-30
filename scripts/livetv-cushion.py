@@ -51,6 +51,13 @@ FILL_MAX_S = float(os.environ.get("CUSHION_FILL_MAX_S", "4"))
 RATE_WIN_S = 120.0     # input byte rate is averaged over this long
 CORRECT_S = 60.0      # a reserve that is off by N s is corrected over roughly this many seconds
 PRIME_S = float(os.environ.get("CUSHION_PRIME_S", "4"))  # sent at once so Plex can probe the stream while the reserve fills
+# Xtreme sometimes goes silent for 20 s+ (Nov 29: three Playback Errors on one channel, 19:17/19:56/20:27, each
+# exactly when the read timed out and the cushion ended the stream). Now a silence this long, or the provider
+# closing the stream, opens a new provider connection behind the same Plex connection; the reserve covers the
+# gap and the new connection's tune-in burst refills it. Normal silences are 8-14 s and recover on their own.
+RECONNECT_S = float(os.environ.get("CUSHION_RECONNECT_S", "15"))
+GIVE_UP_S = float(os.environ.get("CUSHION_GIVE_UP_S", "90"))  # no video for this long -> end the stream as before
+TEST_DROP_S = float(os.environ.get("CUSHION_TEST_DROP_S", "0"))  # tests only: drop the provider after N s
 XT_HOST = os.environ.get("CUSHION_UPSTREAM", "http://link4tv.cc:80")  # override only for tests
 ENV = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../stacks/threadfin/.env")
 DIR = os.path.expanduser("~/logs/livetv-cushion")
@@ -104,17 +111,47 @@ class Upstream(threading.Thread):
         self.last_rx = time.monotonic()
         self.longest_silence = 0.0
         self.error = ""
+        self.reconnects = 0
+        self.note = ""            # picked up by the per-second log
 
     def run(self):
-        last_pcr, pcr_pid, rem = None, None, b""
+        try:
+            while not self.stop_ev.is_set():
+                got = self._read_once()
+                if self.stop_ev.is_set():
+                    break
+                if not got and self.reconnects == 0 and self.in_bytes == 0:
+                    break                     # never answered: the handler reports provider_no_answer
+                if time.monotonic() - self.last_rx > GIVE_UP_S:
+                    self.error += f" (gave up after {self.reconnects} reconnects)"
+                    break
+                if not got:
+                    self.stop_ev.wait(3)      # failed reconnect (e.g. slot still counted busy): pause, retry
+                    if self.stop_ev.is_set():
+                        break
+                self.reconnects += 1
+                self.note = f"reconnect_{self.reconnects} ({self.error})"[:80]
+        finally:
+            with self.cv:
+                self.done = True
+                self.cv.notify_all()
+
+    def _read_once(self):
+        """One provider connection. Returns True if it delivered any data. PCR state restarts with it, so the
+        new connection's clock jump is never counted as media."""
+        last_pcr, pcr_pid, rem, got, t_open = None, None, b"", False, time.monotonic()
         try:
             req = urllib.request.Request(self.url, headers={"User-Agent": self.ua})
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with urllib.request.urlopen(req, timeout=RECONNECT_S) as r:
                 while not self.stop_ev.is_set():
+                    if TEST_DROP_S and self.reconnects == 0 and time.monotonic() - t_open > TEST_DROP_S:
+                        self.error = "test drop"
+                        break
                     chunk = r.read1(65536)
                     if not chunk:
                         self.error = "provider closed stream"
                         break
+                    got = True
                     now = time.monotonic()
                     self.longest_silence = max(self.longest_silence, now - self.last_rx)
                     self.last_rx = now
@@ -143,10 +180,7 @@ class Upstream(threading.Thread):
                         self.cv.notify_all()
         except Exception as e:  # noqa: BLE001
             self.error = f"{type(e).__name__}: {e}"[:100]
-        finally:
-            with self.cv:
-                self.done = True
-                self.cv.notify_all()
+        return got
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -222,6 +256,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if up.done and not up.q:
                         state["end"] = "provider_ended " + up.error
                         break
+                if up.note:
+                    sec["note"], up.note = up.note, ""
                 tick()
                 now = time.monotonic()
                 dt, last = min(now - last, 1.0), now
@@ -307,7 +343,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        [[datetime.fromtimestamp(time.time() - (time.monotonic() - t0)).strftime("%Y-%m-%d %H:%M:%S"),
                          round(time.monotonic() - t0), conn, sid, state["mode"], state["fill_s"], state["underruns"],
                          round(state["min_reserve"], 1) if state["min_reserve"] is not None else "",
-                         round(up.longest_silence, 1), state["end"] or "ended"]])
+                         round(up.longest_silence, 1),
+                         (state["end"] or "ended") + (f" ({up.reconnects} reconnects)" if up.reconnects else "")]])
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
