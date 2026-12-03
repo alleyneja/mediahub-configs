@@ -314,7 +314,11 @@ def main():
     ap.add_argument("--home", default=os.path.expanduser("~/lyrics-retime"))
     ap.add_argument("--limit", type=int, default=0, help="stop after N songs processed")
     ap.add_argument("--only", help="process just this .lrc (ignores state)")
-    ap.add_argument("--plex", default="http://127.0.0.1:32400", help="Plex URL for folder rescans ('' = none)")
+    # Off by default: Plex reads an existing .lrc from disk each time lyrics are requested, so
+    # re-timed files show without a rescan. And every Music scan makes Plex re-queue all ~670
+    # artists for a metadata refresh; per-album rescans piled 16k items into that queue (Dec 3)
+    # and stalled every other refresh on the server.
+    ap.add_argument("--plex", default="", help="Plex URL for folder rescans after each album (default: none)")
     ap.add_argument("--plex-root", default="/data/media", help="Plex's path for --root's parent /mnt/media")
     ap.add_argument("--no-pause", action="store_true", help="don't pause for game streams")
     a = ap.parse_args()

@@ -49,6 +49,15 @@ stable-ts 15/18 (lost its place on 3 songs), lyric-align poor on English. Detail
 The job pauses while a Sunshine client is connected or the GPU video encoder is busy (game
 streaming), then resumes. One lock is shared by the cron and any manual or bulk run.
 
+## No Plex rescans
+
+The script does not ask Plex to rescan (`--plex` is off by default since Dec 3 2026). Plex reads an
+existing `.lrc` from disk every time lyrics are requested, so a re-timed file shows up right away.
+A rescan only matters for a *new* sidecar, and this script only rewrites existing ones. Rescans
+also cost a lot: when any Music scan finishes, Plex re-queues all ~670 artists for a metadata
+refresh. Per-album rescans during the bulk run piled ~16k items into that queue, which held up
+every other refresh on the server (e.g. a movie Fix Match stayed half-applied).
+
 ## Verify
 
 - `grep -E "FIXED|KEPT|ERROR" ~/logs/lyrics-retime.log | tail`
