@@ -1,12 +1,17 @@
 #!/bin/bash
 # Per-machine maintenance window (docs/os-updates.md, section C). Run from ROOT's crontab every 30 min inside the
-# machine's window (production Tue, r9 Thu, staging Sat, 02:00-04:30):
+# machine's window (production Tue, r9 Thu, staging Sat, 02:00-05:00):
 #   0,30 2-4 * * <dow> /path/maintenance-window.sh
+#   0 5 * * <dow>      /path/maintenance-window.sh     (the last call, below)
 # Each run: if this machine already rebooted in tonight's window, do nothing. Otherwise apply ALL pending updates
 # (including Docker and the NVIDIA driver, which the daily unattended-upgrades deliberately skips) and reboot ONLY if
 # a reboot is required - and only if nobody is streaming on Plex, streaming a game over Sunshine/Moonlight, or playing
-# Minecraft on this machine (session-activity.py). If someone is, try again next half hour;
-# after the window closes, next week. apt-mark holds (e.g. sunshine on production) are respected by apt.
+# Minecraft on this machine (session-activity.py). If someone is, try again next half hour.
+# LAST CALL (05:00 run): if Plex streams are the only thing in the way, each viewer's Plex app is sent a "back in a few
+# minutes" message, the sessions are ended, and the reboot goes ahead. Why (Dec 2): a Fire TV keeps streaming with the
+# TV switched off, so an abandoned overnight Live TV stream deferred production's reboot two weeks running. A game
+# stream or Minecraft player still defers it to next week, as does Plex not answering.
+# apt-mark holds (e.g. sunshine on production) are respected by apt.
 # After the reboot, fleet-healthcheck.service verifies the machine and reports to Discord.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -41,10 +46,35 @@ session_extras(){ python3 -I "$SCRIPT_DIR/session-activity.py" 2>/dev/null || tr
 # Plex streams plus the above, in one value: "0" when everyone is idle, otherwise what is going on.
 activity(){
   local p x out=""
+  [ -n "${MW_ACTIVITY:-}" ] && { echo "$MW_ACTIVITY"; return; }   # tests only, with --dry-run
   p=$(plex_streams); x=$(session_extras)
   if [ "$p" = unknown ]; then out="Plex unknown"; elif [ "$p" != 0 ]; then out="Plex streams: $p"; fi
   [ -n "$x" ] && out="${out:+$out; }$x"
   echo "${out:-0}"
+}
+
+# --- last call: end every Plex session with a message the viewer sees (Plex Pass: /status/sessions/terminate) --------
+LAST_CALL=0; [ "$(date +%H%M)" -ge "${MW_LAST_CALL:-0500}" ] && LAST_CALL=1
+PLEX_MSG="Server maintenance: Plex will be back in about 5 minutes. Sorry for the interruption!"
+plex_boot(){   # scripts/plex-end-sessions.py runs where Plex is (r9)
+  local cmd="python3 -I /home/jay/mediahub-configs/scripts/plex-end-sessions.py $(printf %q "$PLEX_MSG")"
+  if [ "$HOST" = mediahub-r9 ]; then sudo -u jay bash -c "$cmd" 2>&1
+  else sudo -u jay ssh -o BatchMode=yes -o ConnectTimeout=5 jay@192.168.0.22 "$cmd" 2>&1; fi
+}
+# Called with the current activity. Returns 0 if the way is now clear: it is the last call and Plex streams were the
+# only activity, so those sessions were ended. Otherwise returns 1 (caller defers).
+last_call_clears(){
+  local s="$1" out
+  [ "$LAST_CALL" = 1 ] || return 1
+  [[ "$s" =~ ^Plex\ streams:\ [0-9]+$ ]] || return 1        # only Plex, and Plex answered
+  out=$(plex_boot)
+  log "last call: ending Plex sessions ($s) before maintenance: ${out//$'\n'/; }"
+  post "⏰ **$HOST** maintenance last call: ended Plex sessions so the window's work can run. Viewers saw: _${PLEX_MSG}_
+\`\`\`
+${out:-no sessions listed}
+\`\`\`"
+  sleep 20
+  return 0
 }
 
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
@@ -88,17 +118,19 @@ if [ "$reboot_needed" = 1 ]; then
   case "$HOST" in
     mediahub-production|mediahub-i7|mediahub-r9)
       s=$(activity)
-      if [ "$s" != 0 ]; then
+      if [ "$s" != 0 ] && [ "$DRY" = 1 ]; then
+        echo "DRY: in use ($s); last_call=$LAST_CALL -> would $( [ "$LAST_CALL" = 1 ] && [[ "$s" =~ ^Plex\ streams:\ [0-9]+$ ]] && echo "end the Plex sessions and reboot" || echo defer)"; exit 0
+      fi
+      if [ "$s" != 0 ] && ! last_call_clears "$s"; then
         log "reboot needed ($why) but machine is in use ($s) - deferring"
-        [ "$DRY" = 1 ] && { echo "DRY: would defer (in use: $s)"; exit 0; }
-        [ "$(date +%H%M)" -ge 0430 ] && post "⏸️ **$HOST** needs a reboot ($why) but was in use all window ($s) - deferred to next week. Reboot by hand if convenient."
+        [ "$LAST_CALL" = 1 ] && post "⏸️ **$HOST** needs a reboot ($why) but was in use all window ($s) - deferred to next week. Reboot by hand if convenient."
         exit 0
       fi ;;
   esac
 fi
 # --- services needrestart holds back from the daily updates (system/needrestart-50-fleet-defer.conf, production only;
 #     keep the two lists in sync). A reboot restarts them anyway; otherwise they're restarted below. #53
-DEFERRED_RE='^(tailscaled|xorg-headless|openbox-headless|sunshine)\.service$'
+DEFERRED_RE='^(tailscaled|xorg-headless|openbox-headless|sunshine|livetv-cushion)\.service$'
 deferred_waiting(){ command -v needrestart >/dev/null 2>&1 || return 0
   needrestart -b -r l 2>/dev/null | sed -n 's/^NEEDRESTART-SVC: //p' | grep -E "$DEFERRED_RE"; }
 
@@ -117,7 +149,7 @@ if [ "$reboot_needed" = 0 ] && [ -f /var/run/reboot-required ]; then
   # an ordinary update turned out to need a reboot: the Plex check hasn't run yet, so run it now
   reboot_needed=1; why="$(tr '\n' ' ' 2>/dev/null < /var/run/reboot-required.pkgs)"
   case "$HOST" in mediahub-production|mediahub-i7|mediahub-r9)
-    s=$(activity); [ "$s" != 0 ] && { log "updates applied; reboot now required ($why) but machine is in use ($s) - deferring"; exit 0; } ;;
+    s=$(activity); [ "$s" != 0 ] && ! last_call_clears "$s" && { log "updates applied; reboot now required ($why) but machine is in use ($s) - deferring"; exit 0; } ;;
   esac
 fi
 if [ "$reboot_needed" = 0 ]; then
@@ -127,7 +159,7 @@ if [ "$reboot_needed" = 0 ]; then
   if [ "${#svc[@]}" -gt 0 ]; then
     # restarting tailscaled blips the tailnet path remote Plex viewers may be using: same "nobody watching" rule
     s=$(activity)
-    if [ "$s" != 0 ]; then log "deferred restarts waiting (${svc[*]}) but machine is in use ($s) - retrying next run"; exit 0; fi
+    if [ "$s" != 0 ] && ! last_call_clears "$s"; then log "deferred restarts waiting (${svc[*]}) but machine is in use ($s) - retrying next run"; exit 0; fi
     log "restarting services held back from daily updates: ${svc[*]}"
     if systemctl restart "${svc[@]}"; then
       post "🔁 **$HOST** maintenance window: restarted services held back from the daily updates: \`${svc[*]}\`"

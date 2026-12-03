@@ -106,3 +106,10 @@ What already worked: Ubuntu's `unattended-upgrades` installs **security** update
       Server List Ping + Bedrock RakNet ping), 2026-10-24, #42: `scripts/session-activity.py`, used by
       `maintenance-window.sh` for every Plex-checked deferral. Untested against a real player/stream (parsers verified
       against fake servers); the first time it defers for real will show in `~/logs/maintenance-window.log`.
+- [x] H. Last call (2026-12-02): new root cron `0 5 * * <dow>` on production and r9. At 05:00, if Plex streams are the
+      only thing in use, `scripts/plex-end-sessions.py` (on r9; Plex Pass terminate API) ends each session with the
+      message "Server maintenance: Plex will be back in about 5 minutes", and the reboot or held-back restarts go ahead.
+      Game streams, Minecraft players or an unreadable Plex still defer to next week. Why: a Fire TV keeps streaming
+      with the TV off, and an abandoned overnight Live TV stream deferred production's reboot on Nov 24 and Dec 1.
+      `livetv-cushion` joined the needrestart hold: a libexpat update restarted it mid-stream on 2026-12-01 06:20.
+      Test with `sudo env MW_LAST_CALL=0000 MW_ACTIVITY="Plex streams: 1" maintenance-window.sh --dry-run`.
