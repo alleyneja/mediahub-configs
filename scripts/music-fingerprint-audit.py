@@ -18,8 +18,16 @@ Per Lidarr track file:
        mismatch:shuffled   confidently another track OF THE SAME ALBUM (tracks swapped/offset)
        mismatch:other      confidently a different song altogether
        unknown:*        no fingerprint data, low score, or recordings without titles
-Length is NOT used to decide: MusicBrainz lengths are one edition's (the lidarr-ytdl audit deleted
-good tracks that way). Alternate/translated titles can show as mismatch: review before acting.
+       suspect:length   AcoustID passed it, but the album's lengths say the files are shuffled (below)
+  4. Album length check. AcoustID can agree with a WRONG label: American Authors "Oh, What a Life"
+     circulates as a release whose files are in alphabetical order under track-order titles, and
+     enough people submitted it that AcoustID "matched" 4 of its wrong files. So, per album: if the
+     files' lengths fit a reordering of the album's tracks much better than their own titles (see
+     length_suspects), the files AcoustID passed that the reordering moves become suspects.
+     A single file's length never decides on its own: MusicBrainz lengths are one edition's (the
+     lidarr-ytdl audit deleted good tracks that way), and a different edition is off everywhere
+     without fitting the other titles. Alternate/translated titles can show as mismatch: review
+     before acting.
 
 Fingerprints and lookups are cached in --home (default ~/music-audit/cache.db): unchanged files
 (same path, size, mtime) are not re-fingerprinted, and a lookup older than --max-age days is redone.
@@ -52,6 +60,10 @@ CONFIDENT = 0.85  # AcoustID result score needed to call something a mismatch
 MIN_SCORE = 0.5  # best result below this = no usable data
 TIER = 0.05  # results within this of the best score form the top tier that decides
 PACE = 0.34  # seconds between AcoustID requests (their limit is 3/s)
+LEN_OFF = 5.0  # s: file this far from its own track's length...
+LEN_FITS = 2.0  # s: ...and this close to another track of the same album = length suspect
+LEN_MIN_SUSPECTS = 2  # one odd length is an edit or a different edition; two or more is a shuffle
+LEN_ALBUM_FIT = 0.8  # share of the album that must fit the reordering
 
 
 def log(msg):
@@ -110,7 +122,7 @@ def expected_tracks(key, artist_filter, album_filter):
                 "container_path": f["path"], "artist": ar["artistName"], "title": t["title"],
                 "recording": t.get("foreignRecordingId"), "disc": t.get("mediumNumber"),
                 "track": t.get("absoluteTrackNumber"), "expected_s": (t.get("duration") or 0) / 1000,
-                "siblings": siblings,
+                "siblings": siblings, "album_id": t["albumId"],
             }))
         if (i + 1) % 100 == 0:
             log(f"lidarr: {i + 1}/{len(artists)} artists read")
@@ -201,6 +213,47 @@ def judge(info, results):
     return "mismatch:other", main["title"], artists(main), best, ""
 
 
+def length_suspects(rows):
+    """{row index: note} for files whose album's lengths say "shuffled" (step 4).
+
+    rows: [(host, info, duration, verdict)]. Album test: pair files with tracks one to one, closest
+    lengths first. It is a shuffle only if nearly the whole album fits that pairing (>= LEN_ALBUM_FIT
+    of files within LEN_FITS) and at least LEN_MIN_SUSPECTS more files fit it than fit their own
+    titles. A different edition (every track a bit longer) fits neither, so it is not flagged;
+    checking files one by one flagged 7 of 11 tracks of such an edition in testing. Suspects are
+    the files paired with another track while > LEN_OFF from their own. Only files AcoustID passed
+    (match:*) are returned: the others are already flagged or have no data, and length alone must
+    not condemn a file."""
+    albums = {}
+    for i, (_, info, dur, _) in enumerate(rows):
+        if dur and info["expected_s"]:
+            albums.setdefault(info["album_id"], []).append(i)
+    out = {}
+    for idx in albums.values():
+        if len(idx) < 3:
+            continue
+        exp = {i: rows[i][1]["expected_s"] for i in idx}
+        pairs = sorted((abs(rows[i][2] - exp[j]), i, j) for i in idx for j in idx)
+        pair, used = {}, set()
+        for err, i, j in pairs:  # greedy one-to-one, closest first
+            if i not in pair and j not in used:
+                pair[i] = j
+                used.add(j)
+        fit_pair = sum(abs(rows[i][2] - exp[pair[i]]) <= LEN_FITS for i in idx)
+        fit_own = sum(abs(rows[i][2] - exp[i]) <= LEN_FITS for i in idx)
+        if fit_pair < LEN_ALBUM_FIT * len(idx) or fit_pair - fit_own < LEN_MIN_SUSPECTS:
+            continue
+        for i in idx:
+            j, dur = pair[i], rows[i][2]
+            if j != i and abs(dur - exp[i]) > LEN_OFF and abs(dur - exp[j]) <= LEN_FITS \
+                    and rows[i][3].startswith("match"):
+                o, me = rows[j][1], rows[i][1]
+                out[i] = (f"{dur:.0f}s vs own {me['expected_s']:.0f}s; fits track {o['disc']}-{o['track']} "
+                          f"'{o['title']}' ({o['expected_s']:.0f}s); album: {fit_pair}/{len(idx)} fit a "
+                          f"reordering, {fit_own} fit as labelled")
+    return out
+
+
 def artists(rec):
     return ", ".join(a.get("name", "") for a in rec.get("artists", []))
 
@@ -235,7 +288,7 @@ def main():
         try:
             st = os.stat(host)
         except OSError as e:
-            return host, info, ("error", "", "", 0.0, f"missing on disk: {e}")
+            return host, info, 0.0, ("error", "", "", 0.0, f"missing on disk: {e}")
         with dblock:
             row = db.execute("SELECT mtime_ns, size, duration, fingerprint FROM fp WHERE path=?", (host,)).fetchone()
         try:
@@ -258,35 +311,43 @@ def main():
                     db.execute("INSERT OR REPLACE INTO lookup VALUES (?,?,?)",
                                (key, dt.datetime.now().isoformat(timespec="seconds"), json.dumps(results)))
                     db.commit()
-            return host, info, judge(info, results)
+            return host, info, duration, judge(info, results)
         except Exception as e:
-            return host, info, ("error", "", "", 0.0, repr(e)[:200])
+            return host, info, 0.0, ("error", "", "", 0.0, repr(e)[:200])
 
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     report = os.path.join(a.report_dir, f"report-{stamp}.csv")
-    counts, by_album, done = {}, {}, 0
-    with open(report, "w", newline="") as fh, concurrent.futures.ThreadPoolExecutor(a.workers) as pool:
+    counts, by_album, rows = {}, {}, []
+    with concurrent.futures.ThreadPoolExecutor(a.workers) as pool:
+        for r in pool.map(work, items):
+            rows.append(r)
+            counts[r[3][0]] = counts.get(r[3][0], 0) + 1
+            if len(rows) % 500 == 0:
+                log(f"{len(rows)}/{len(items)} checked  {json.dumps(counts)}")
+    # the length check needs the whole album, so the report is written once everything is judged
+    suspects = length_suspects([(h, i, d, j[0]) for h, i, d, j in rows])
+    counts = {}
+    with open(report, "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["verdict", "artist", "album_dir", "disc", "track", "expected_title", "acoustid_title",
-                    "acoustid_artist", "score", "note", "path"])
-        for host, info, (verdict, at, aa, score, note) in pool.map(work, items):
+                    "acoustid_artist", "score", "note", "path", "file_s", "expected_s"])
+        for n, (host, info, dur, (verdict, at, aa, score, note)) in enumerate(rows):
+            if n in suspects:
+                verdict, note = "suspect:length", f"AcoustID said {verdict}; length {suspects[n]}"
             album_dir = os.path.dirname(host)[len(HOST_ROOT) + 1:]
             w.writerow([verdict, info["artist"], album_dir, info["disc"], info["track"], info["title"],
-                        at, aa, f"{score:.2f}", note, host])
+                        at, aa, f"{score:.2f}", note, host, f"{dur:.1f}", f"{info['expected_s']:.1f}"])
             counts[verdict] = counts.get(verdict, 0) + 1
             alb = by_album.setdefault(album_dir, {"n": 0, "bad": 0, "unknown": 0})
             alb["n"] += 1
-            alb["bad"] += verdict.startswith("mismatch")
+            alb["bad"] += verdict.startswith(("mismatch", "suspect"))
             alb["unknown"] += verdict.startswith("unknown")
-            done += 1
-            if done % 500 == 0:
-                log(f"{done}/{len(items)} checked  {json.dumps(counts)}")
     print(f"report: {report}")
     print("verdicts: " + json.dumps(dict(sorted(counts.items()))))
     flagged = sorted(((v["bad"], k, v) for k, v in by_album.items() if v["bad"]), reverse=True)
     print(f"albums with mismatches: {len(flagged)}")
     for bad, album, v in flagged[:60]:
-        print(f"  {bad:3}/{v['n']:3} mismatched ({v['unknown']} unknown)  {album}")
+        print(f"  {bad:3}/{v['n']:3} mismatched or length-suspect ({v['unknown']} unknown)  {album}")
     return 0
 
 
