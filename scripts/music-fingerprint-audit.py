@@ -243,10 +243,26 @@ def length_suspects(rows):
         fit_own = sum(abs(rows[i][2] - exp[i]) <= LEN_FITS for i in idx)
         if fit_pair < LEN_ALBUM_FIT * len(idx) or fit_pair - fit_own < LEN_MIN_SUSPECTS:
             continue
+        def closed(i):
+            """True if i's reordering cycle (i's file sits in j's slot, j's file in k's, ... back to
+            i) holds together: every link within LEN_OFF. A real shuffle moves files in closed
+            cycles. In big or uniform albums (a 168-track Ace of Base box, 2.5-min oldies)
+            lengths also fit other tracks BY CHANCE, but those chance pairings don't close up."""
+            k, seen = i, set()
+            while True:
+                seen.add(k)
+                if abs(rows[k][2] - exp[pair[k]]) > LEN_OFF:
+                    return False
+                k = pair[k]
+                if k == i:
+                    return True
+                if k in seen:
+                    return False
+
         for i in idx:
             j, dur = pair[i], rows[i][2]
             if j != i and abs(dur - exp[i]) > LEN_OFF and abs(dur - exp[j]) <= LEN_FITS \
-                    and rows[i][3].startswith("match"):
+                    and rows[i][3].startswith("match") and closed(i):
                 o, me = rows[j][1], rows[i][1]
                 out[i] = (f"{dur:.0f}s vs own {me['expected_s']:.0f}s; fits track {o['disc']}-{o['track']} "
                           f"'{o['title']}' ({o['expected_s']:.0f}s); album: {fit_pair}/{len(idx)} fit a "
