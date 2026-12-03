@@ -31,7 +31,8 @@ from mutagen.mp3 import MP3
 
 API = "https://lrclib.net/api"
 UA = "mediahub-lyrics-embed/1.0 (https://github.com/alleyneja/mediahub-configs)"
-DURATION_TOL = 3.0  # seconds between our file and the LRCLIB entry
+DURATION_TOL = 2.0  # seconds between our file and the LRCLIB entry (was 3.0; #91: a bigger gap usually
+                    # means a different intro/edit, i.e. lyrics shifted. LRCLIB's own /get also allows ±2s)
 PACE = 1.0  # seconds between requests
 FAIL_STREAK = 5  # consecutive failed lookups before cooling down
 COOLDOWN = 300  # seconds to wait when LRCLIB looks unhealthy
@@ -76,6 +77,8 @@ def lookup(artist, title, album, duration):
     cands = [c for c in (get(f"{API}/search?{q}") or [])
              if c.get("duration") and abs(c["duration"] - duration) <= DURATION_TOL
              and _norm(c.get("trackName")) == _norm(title)]
+    # closest length first (#91): it is the likeliest to be timed against the same recording
+    cands.sort(key=lambda c: abs(c["duration"] - duration))
     time.sleep(PACE)
     for c in cands:
         if c.get("syncedLyrics"):
