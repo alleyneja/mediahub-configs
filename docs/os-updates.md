@@ -112,4 +112,6 @@ What already worked: Ubuntu's `unattended-upgrades` installs **security** update
       Game streams, Minecraft players or an unreadable Plex still defer to next week. Why: a Fire TV keeps streaming
       with the TV off, and an abandoned overnight Live TV stream deferred production's reboot on Nov 24 and Dec 1.
       `livetv-cushion` joined the needrestart hold: a libexpat update restarted it mid-stream on 2026-12-01 06:20.
+      Tested 2026-12-02 on real Live TV sessions: the Fire TV app shows the message (as "alleyneja asked to stop your
+      playback from this server: ..."), but Plex Web in Chrome shows only "This live TV session has ended".
       Test with `sudo env MW_LAST_CALL=0000 MW_ACTIVITY="Plex streams: 1" maintenance-window.sh --dry-run`.
