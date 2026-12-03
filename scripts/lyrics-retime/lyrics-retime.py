@@ -19,8 +19,11 @@ Per song:
 Only timestamps change: text, blank break lines and line order are kept byte-for-byte.
 
 Bookkeeping (in --home, default ~/lyrics-retime):
-  state.db  sha1 of every .lrc content we judged or wrote, so a file is handled once and still
-            recognised after Lidarr renames or moves it. A changed .lrc (new hash) is re-judged.
+  state.db  (sha1, path) of every .lrc judged, so each file is handled once; a changed .lrc is
+            re-judged. Content we wrote is recognised at ANY path, so Lidarr renames/moves don't
+            cause a redo. Keyed on path too because the same song on an album and a compilation
+            often has identical lyrics but different audio. Also caches stat() per path so the
+            nightly scan doesn't re-read ~22k files over NFS.
   backup/   the original of every file we change, the first time only (never overwritten),
             mirrored under the library root. To undo one file, copy it back.
 Dry run unless --apply. Pauses while a Moonlight/Sunshine game stream is active (GPU is shared).
@@ -75,11 +78,32 @@ def fmt(t):
 
 def open_state(path):
     db = sqlite3.connect(path)
+    # (content, path) pairs already judged. Keyed on BOTH: the same song on an album and a
+    # compilation often has byte-identical lyrics but different audio, so content alone isn't enough.
+    cols = [r[1] for r in db.execute("PRAGMA table_info(judged)")]
+    pk = [r[1] for r in db.execute("PRAGMA table_info(judged)") if r[5]]
+    if cols and pk == ["hash"]:  # migrate the first schema (hash-only key)
+        db.execute("ALTER TABLE judged RENAME TO judged_v1")
     db.execute("""CREATE TABLE IF NOT EXISTS judged (
-        hash TEXT PRIMARY KEY, path TEXT, verdict TEXT, shift REAL, agree REAL, at TEXT)""")
+        hash TEXT, path TEXT, verdict TEXT, shift REAL, agree REAL, at TEXT, PRIMARY KEY (hash, path))""")
+    if cols and pk == ["hash"]:
+        db.execute("INSERT OR IGNORE INTO judged SELECT hash, path, verdict, shift, agree, at FROM judged_v1")
+        db.execute("DROP TABLE judged_v1")
+        db.commit()
     db.execute("""CREATE TABLE IF NOT EXISTS errors (
         path TEXT PRIMARY KEY, hash TEXT, tries INTEGER, last TEXT, msg TEXT)""")
+    # scan cache: reading + hashing ~22k sidecars over mergerfs/NFS takes ~8 min, stat() is cheap
+    db.execute("""CREATE TABLE IF NOT EXISTS seen (
+        path TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, hash TEXT)""")
     return db
+
+
+def remember(db, path, h):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return
+    db.execute("INSERT OR REPLACE INTO seen VALUES (?,?,?,?)", (path, st.st_mtime_ns, st.st_size, h))
 
 
 def mark(db, h, path, verdict, shift=None, agree=None):
@@ -309,22 +333,34 @@ def main():
         for d, _, files in os.walk(root):
             todo += [os.path.join(d, f) for f in sorted(files) if f.endswith(".lrc") and not f.startswith(".")]
         todo.sort()
-    known = {r[0] for r in db.execute("SELECT hash FROM judged")}
+    known = {(r[0], r[1]) for r in db.execute("SELECT hash, path FROM judged")}
+    # content we wrote: recognised at any path, so a re-timed file renamed by Lidarr isn't redone
+    ours = {r[0] for r in db.execute("SELECT hash FROM judged WHERE verdict = 'fixed'")}
+    handled = lambda h, p: (h, p) in known or h in ours
+    cache = {r[0]: r[1:] for r in db.execute("SELECT path, mtime_ns, size, hash FROM seen")}
     stats = {k: 0 for k in ("seen", "already", "fixed", "kept", "skipped", "error")}
     queue = []
     for p in todo:
         stats["seen"] += 1
         try:
-            raw = open(p, "rb").read()
+            st = os.stat(p)
+            c = cache.get(p)
+            if c and c[0] == st.st_mtime_ns and c[1] == st.st_size:
+                h = c[2]
+            else:
+                h = sha1(open(p, "rb").read())
+                if a.apply:
+                    db.execute("INSERT OR REPLACE INTO seen VALUES (?,?,?,?)", (p, st.st_mtime_ns, st.st_size, h))
         except OSError as e:
             log(f"UNREADABLE {p}: {e}")
             stats["skipped"] += 1
             continue
-        h = sha1(raw)
-        if not a.only and (h in known or not error_ok_to_retry(db, p, h)):
+        if not a.only and (handled(h, p) or not error_ok_to_retry(db, p, h)):
             stats["already"] += 1
             continue
-        queue.append((p, raw, h))
+        queue.append((p, h))
+    if a.apply:
+        db.commit()
     log(f"{len(queue)} to do, {stats['already']} already handled, {stats['seen']} .lrc seen"
         + ("" if a.apply else "  [DRY RUN]"))
     if not queue:
@@ -336,7 +372,7 @@ def main():
     pending_dirs, last_dir = set(), None
 
     def prep(item):  # separation for the next song runs while the current one aligns
-        p, raw, h = item
+        p, h = item
         audio = find_audio(p)
         if not audio:
             return item, None, "no audio file beside it"
@@ -348,18 +384,23 @@ def main():
             return item, None, "too-long"
         return item, v, None
 
-    done = 0
-    wait_for_gpu(not a.no_pause)
-    fut = pool.submit(prep, queue[0])
-    for k in range(len(queue)):
-        (p, raw, h), vocals, err = fut.result()
-        if k + 1 < len(queue) and (not a.limit or done + 1 < a.limit):
-            wait_for_gpu(not a.no_pause)
-            fut = pool.submit(prep, queue[k + 1])
+    def handle(p, h_scan, vocals, err):
         rel = p[len(root) + 1:]
+        # Re-read now: a bulk run takes days, and meanwhile Lidarr renames/moves files and the
+        # nightly lrclib job rewrites them. Never write timing computed for old text.
         try:
-            text = raw.decode("utf-8")
-            lines, timed = parse(text)
+            raw = open(p, "rb").read()
+        except FileNotFoundError:
+            stats["skipped"] += 1
+            log(f"GONE  (moved/renamed since scan; a later run picks up the new path) {rel}")
+            return
+        h = sha1(raw)
+        if h != h_scan and handled(h, p):
+            stats["already"] += 1
+            return
+        shift = agree = None
+        try:
+            lines, timed = parse(raw.decode("utf-8"))
             if err == "too-long":
                 verdict = "kept:too-long"
             elif err:
@@ -370,32 +411,47 @@ def main():
                 verdict = "kept:few-lines"
             else:
                 texts = [" ".join(t.split()) for _, _, t in timed]
-                aligned = models.line_starts(vocals, texts)
-                verdict, shift, agree, new = judge(timed, aligned)
-            if verdict != "fixed":
-                if a.apply:
-                    mark(db, h, p, verdict, *([shift, agree] if verdict == "kept:disagree" else []))
-                stats["kept"] += 1
-                log(f"KEPT  {verdict[5:]:22} {rel}")
-            else:
-                applied = shift - LEAD
-                out = rebuild(lines, new, applied)
-                if a.apply:
-                    bak = os.path.join(a.home, "backup", rel)
-                    if not os.path.exists(bak):
-                        os.makedirs(os.path.dirname(bak), exist_ok=True)
-                        shutil.copy2(p, bak)
-                    write_atomic(p, out)
-                    mark(db, h, p, "original", shift, agree)
-                    mark(db, sha1(out.encode("utf-8")), p, "fixed", shift, agree)
-                    pending_dirs.add(os.path.dirname(p))
-                stats["fixed"] += 1
-                log(f"FIXED shift {shift:+.2f}s agree {agree:4.0%}   {rel}")
+                verdict, shift, agree, new = judge(timed, models.line_starts(vocals, texts))
         except Exception as e:
             stats["error"] += 1
             if a.apply:
                 note_error(db, p, h, repr(e))
             log(f"ERROR {rel}: {e!r}"[:400])
+            return
+        if verdict != "fixed":
+            stats["kept"] += 1
+            log(f"KEPT  {verdict[5:]:22} {rel}")
+            if a.apply:
+                mark(db, h, p, verdict, shift, agree)
+                known.add((h, p))
+            return
+        out = rebuild(lines, new, shift - LEAD)
+        stats["fixed"] += 1
+        log(f"FIXED shift {shift:+.2f}s agree {agree:4.0%}   {rel}")
+        if not a.apply:
+            return
+        bak = os.path.join(a.home, "backup", rel)
+        if not os.path.exists(bak):  # first original only, never overwritten
+            os.makedirs(os.path.dirname(bak), exist_ok=True)
+            shutil.copy2(p, bak)
+        write_atomic(p, out)
+        h_out = sha1(out.encode("utf-8"))
+        mark(db, h, p, "original", shift, agree)
+        mark(db, h_out, p, "fixed", shift, agree)
+        known.update(((h, p), (h_out, p)))
+        ours.add(h_out)
+        remember(db, p, h_out)
+        pending_dirs.add(os.path.dirname(p))
+
+    done = 0
+    wait_for_gpu(not a.no_pause)
+    fut = pool.submit(prep, queue[0])
+    for k in range(len(queue)):
+        (p, h), vocals, err = fut.result()
+        if k + 1 < len(queue) and (not a.limit or done + 1 < a.limit):
+            wait_for_gpu(not a.no_pause)
+            fut = pool.submit(prep, queue[k + 1])
+        handle(p, h, vocals, err)
         if a.apply:
             db.commit()
         done += 1

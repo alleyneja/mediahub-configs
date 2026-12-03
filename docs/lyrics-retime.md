@@ -40,7 +40,7 @@ stable-ts 15/18 (lost its place on 3 songs), lyric-align poor on English. Detail
 | What | Where |
 |---|---|
 | Python env | `~/lyrics-retime/venv` (build: `scripts/lyrics-retime/setup-venv.sh`) |
-| Progress / dedupe | `~/lyrics-retime/state.db` (sha1 of every `.lrc` judged or written, so renames by Lidarr don't trigger a redo) |
+| Progress / dedupe | `~/lyrics-retime/state.db`: (sha1, path) of every `.lrc` judged, so each is done once; content the job wrote is recognised at any path (Lidarr renames). Keyed on path too: album + compilation copies often share identical lyrics but not audio. Also a stat cache so the nightly scan doesn't re-read ~22k files (8.5 min) |
 | Originals | `~/lyrics-retime/backup/<path under /mnt/media/music>`, written once, never overwritten |
 | Log | `~/logs/lyrics-retime.log` |
 | Cron | `15 9 * * *` with `flock -n /tmp/lyrics-retime.lock`: after production's 04:30 nightly / Sun 06:30 lrclib runs |
