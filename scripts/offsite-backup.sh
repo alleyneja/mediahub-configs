@@ -44,6 +44,7 @@ SOURCES=(
   /mnt/media/nextcloud
   /srv/docker/authentik/backups
   /srv/docker/immich/backups
+  /srv/docker/audiobookshelf/metadata/backups   # ABS's own .audiobookshelf DB backups (progress, bookmarks, metadata); ABS has no recycle bin
   /mnt/media/arcade/backups/r9-saves
   /srv/docker/caddy/data/caddy/pki/authorities/local
   /home/jay/.ssh

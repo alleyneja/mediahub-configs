@@ -36,6 +36,7 @@ on the same drive as what they protect.
 - `/mnt/media/nextcloud` -- Nextcloud's actual files (a live tree; low risk, not a database)
 - `/srv/docker/authentik/backups` -- Authentik's DB dump
 - `/srv/docker/immich/backups` -- Immich's DB dump history
+- `/srv/docker/audiobookshelf/metadata/backups` -- Audiobookshelf's own backups (Settings > Backups; nightly 02:55, keep 7). ABS has no recycle bin, so these are the only way back from a bad removal or a lost disk (added 2026-12-03)
 - `/mnt/media/arcade/backups/r9-saves` -- the nightly r9-to-production saves mirror (D2/Phase 2)
 - `/srv/docker/caddy/data/caddy/pki/authorities/local` -- the Caddy certificate authority's root and intermediate keys
 - `/home/jay/.ssh` -- SSH keys
