@@ -23,7 +23,12 @@ services:
     image: athomasson2/ebook2audiobook:v26.12.1-cu132
     container_name: ebook2audiobook
     working_dir: /app
-    entrypoint: ["bash", "ebook2audiobook.command", "--script_mode", "full_docker"]
+    # scripts/start.sh sets our defaults (CUDA, Kokoro, voice) then runs upstream's
+    # `ebook2audiobook.command --script_mode full_docker`. See the script for why.
+    entrypoint: ["bash", "/scripts/start.sh"]
+    environment:
+      KOKORO_VOICE_ENG: bm_george   # Jay's pick from the 28-voice reel, 2026-12-03
+      KOKORO_LANG_ENG: en-gb        # British voice -> British phonemizer
     tty: true
     stdin_open: true
     ports:
