@@ -65,7 +65,8 @@ for r in csv.DictReader(open(f'{out}/gpu.csv')):
     if r['pid'] not in base:
         per_t[r['t']] = per_t.get(r['t'], 0) + int(r['pid_vram_mib'])
 def mib(s):
-    n, u = re.match(r'([\d.]+)\s*([KMG]i?B)', s).groups(); return float(n) * {'K': 1/1024, 'M': 1, 'G': 1024}[u[0]]
+    # docker stats reports a stopping container as "0B / 0B" (no K/M/G): seen on the last sample, 2026-12-03
+    n, u = re.match(r'([\d.]+)\s*([KMG]?)i?B', s).groups(); return float(n) * {'': 1/2**20, 'K': 1/1024, 'M': 1, 'G': 1024}[u]
 cpu, mem = [], []
 for r in csv.DictReader(open(f'{out}/stats.csv')):
     cpu.append(float(r['cpu_pct'].rstrip('%'))); mem.append(mib(r['mem'].split('/')[0].strip()))
