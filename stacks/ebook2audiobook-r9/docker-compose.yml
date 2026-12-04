@@ -3,9 +3,8 @@
 # Web UI (Gradio) for Jay to run conversions himself; headless runs via
 # `docker compose run --rm ebook2audiobook --headless ...`.
 #
-# STATUS 2026-12-03: TRIAL. Benchmarking XTTSv2 vs Kokoro-82M (both engines are built
-# into this one app; Kokoro runs through its audio.cpp backend as a GGUF, q8_0 by
-# default). Results + decision: docs/ebook2audiobook.md.
+# Engine: Kokoro-82M (via e2a's audio.cpp backend), voice bm_george. Chosen 2026-12-03
+# over XTTSv2 after a measured bake-off; numbers and reasons in docs/ebook2audiobook.md.
 #
 # Image tag cu132 = CUDA 13.2, the version r9's 595.x driver reports. The RTX 5070 Ti
 # is Blackwell (sm_120): images built against older CUDA (cu118-cu126) can't use it and
