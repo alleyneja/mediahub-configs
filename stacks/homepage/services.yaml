@@ -16,6 +16,10 @@
         href: https://audiobookshelf.lan
         description: Audiobook & podcast server
         icon: audiobookshelf.png
+    - ebook2audiobook:
+        href: http://100.121.244.45:7860
+        description: Make an audiobook from an epub (r9 GPU; Tailscale only, no login)
+        icon: mdi-book-music
     - Kavita:
         href: https://kavita.lan
         description: Manga & comic reader
