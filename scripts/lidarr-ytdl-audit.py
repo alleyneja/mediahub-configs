@@ -268,8 +268,23 @@ def track_file_number(track, tracks):
     multi = len({int(t.get("mediumNumber") or 1) for t in tracks}) > 1
     if not multi or (len(set(absolute)) == len(absolute) and min(absolute) > 0):
         return int(track.get("absoluteTrackNumber") or 0)
-    ordered = sorted(tracks, key=lambda t: (int(t.get("mediumNumber") or 1), int(t.get("trackNumber") or 0)))
+    ordered = sorted(tracks, key=track_sort_key)
     return next(i + 1 for i, t in enumerate(ordered) if t["id"] == track["id"])
+
+
+def track_no(t):
+    """Lidarr trackNumber as an int, or None. Vinyl releases number tracks by side ("A1", "B2"):
+    int() crashed the whole audit on Drake - ICEMAN (Dec 2026), so non-numeric gives None."""
+    v = str(t.get("trackNumber") or "").strip()
+    return int(v) if v.isdigit() else None
+
+
+def track_sort_key(t):
+    """(disc, side letters, number): orders "A1, A2, B1" as well as "1, 2, 10"."""
+    v = str(t.get("trackNumber") or "")
+    side = "".join(c for c in v if c.isalpha())
+    digits = "".join(c for c in v if c.isdigit())
+    return (int(t.get("mediumNumber") or 1), side, int(digits or 0))
 
 
 def is_downloaders_file(path, row, lidarr_track_number=None):
@@ -406,7 +421,7 @@ def main():
         expected = t["duration"] / 1000.0
         verdict, why = decide(actual, expected, float(r["duration_seconds"] or 0),
                               float(r["acoustid_score"] or 0), a.tolerance,
-                              is_downloaders_file(path, r, int(t.get("trackNumber") or 0)), r["id"] in last_resort_ids)
+                              is_downloaders_file(path, r, track_no(t)), r["id"] in last_resort_ids)
         if verdict == "unverifiable":
             print(f"unverifiable {r['artist_name']} - {r['track_title']}: {why} ({os.path.basename(path)})")
             pending += 1  # may be a rescan still settling; retried until PENDING_EXPIRY
