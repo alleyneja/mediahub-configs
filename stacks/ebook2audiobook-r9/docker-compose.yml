@@ -39,6 +39,8 @@ services:
       # Through the pool path is fine for reading book files; never open metadata.db
       # this way (no mmap on mergerfs, gotcha_mergerfs_no_mmap).
       - /mnt/media/ebooks/calibre-library:/app/library:ro
+      # helper scripts (kokoro_voice_samples.py) run inside the container
+      - ./scripts:/scripts:ro
     deploy:
       resources:
         reservations:
