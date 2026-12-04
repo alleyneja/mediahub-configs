@@ -1,0 +1,53 @@
+# ebook2audiobook (DrewThomasson/ebook2audiobook) on mediahub-r9's GPU: turns an epub
+# into a chaptered .m4b with local text-to-speech, for books with no audiobook release.
+# Web UI (Gradio) for Jay to run conversions himself; headless runs via
+# `docker compose run --rm ebook2audiobook --headless ...`.
+#
+# STATUS 2026-12-03: TRIAL. Benchmarking XTTSv2 vs Kokoro-82M (both engines are built
+# into this one app; Kokoro runs through its audio.cpp backend as a GGUF, q8_0 by
+# default). Results + decision: docs/ebook2audiobook.md.
+#
+# Image tag cu132 = CUDA 13.2, the version r9's 595.x driver reports. The RTX 5070 Ti
+# is Blackwell (sm_120): images built against older CUDA (cu118-cu126) can't use it and
+# silently fall back to CPU. If the driver is ever upgraded, a newer cuXXX tag is fine;
+# never go older than the driver's CUDA version. Pinned, not :latest (pin-don't-float).
+#
+# Bound to r9's Tailscale address only: Gradio here has NO authentication, and Docker
+# publishes around UFW (gotcha_docker_bypasses_ufw), so a 0.0.0.0 bind would expose it.
+#
+# GPU sharing: r9's 16 GB also serves Plex transcodes, SubGen, Sunshine and the
+# lyrics re-timer. Check nvidia-smi before a big conversion.
+
+services:
+  ebook2audiobook:
+    image: athomasson2/ebook2audiobook:v26.12.1-cu132
+    container_name: ebook2audiobook
+    working_dir: /app
+    entrypoint: ["bash", "ebook2audiobook.command", "--script_mode", "full_docker"]
+    tty: true
+    stdin_open: true
+    ports:
+      - "100.121.244.45:7860:7860"
+    volumes:
+      - /srv/docker/ebook2audiobook/ebooks:/app/ebooks
+      - /srv/docker/ebook2audiobook/audiobooks:/app/audiobooks
+      - /srv/docker/ebook2audiobook/models:/app/models
+      - /srv/docker/ebook2audiobook/voices:/app/voices
+      - /srv/docker/ebook2audiobook/tmp:/app/tmp
+      - e2a_venvs:/app/lib/classes/tts_engines/venvs
+      # Calibre library, read-only, so headless runs can take an epub straight from it.
+      # Through the pool path is fine for reading book files; never open metadata.db
+      # this way (no mmap on mergerfs, gotcha_mergerfs_no_mmap).
+      - /mnt/media/ebooks/calibre-library:/app/library:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  e2a_venvs:
+    name: ebook2audiobook_venvs
