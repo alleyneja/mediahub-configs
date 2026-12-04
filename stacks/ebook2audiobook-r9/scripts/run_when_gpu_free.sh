@@ -64,8 +64,17 @@ $(tail -5 "$root/bench/$label/run.log" | cut -c1-200)
 fi
 mkdir -p "$dest" && cp "$f" "$dest/" && cmp -s "$f" "$dest/$(basename "$f")" || {
   notify "ebook2audiobook: **$label** converted but the copy into $dest failed. File is on r9 at $f"; exit 1; }
+# ABS's folder watcher misses new folders (since ~Nov 2026), so ask for a library scan.
+# Key: "homelab-automation" API key in ebook2audiobook.env (ABS_URL/ABS_API_KEY/ABS_LIBRARY_ID/ABS_CACERT).
+scan=$(curl -s -m 30 --cacert "${ABS_CACERT:-}" -X POST -H "Authorization: Bearer ${ABS_API_KEY:-}" \
+  -o /dev/null -w '%{http_code}' "${ABS_URL:-}/api/libraries/${ABS_LIBRARY_ID:-}/scan" 2>/dev/null)
+if [ "$scan" = 200 ]; then
+  abs_line="Audiobookshelf scan started, so it should show up in the library within a minute."
+else
+  abs_line="Audiobookshelf scan request failed (HTTP ${scan:-none}). Press Settings > Libraries > **Scan** yourself."
+fi
 notify "ebook2audiobook: **$label** is ready - $dest/$(basename "$f")
-Open Audiobookshelf > Settings > Libraries > **Scan** (the folder watcher is not picking up new books).
+$abs_line
 Waited ${waited} min for the GPU, then:
 \`\`\`
 $summary

@@ -13,8 +13,11 @@ audiobook (first one: Marty Klein, *Sexual Intelligence*, Dec 2026).
   It drops the cover, contents, praise, credits, copyright and footnote pages, and spells out decades.
   Run `--list` first to see what it would drop. Then put the output in `/srv/docker/ebook2audiobook/ebooks/`.
 
-After a book lands in the library, press **Scan** in Audiobookshelf: its folder watcher has not
-reacted to new folders since about Nov 17, 2026.
+Audiobookshelf's folder watcher has not reacted to new folders since about Nov 17, 2026, so
+run_when_gpu_free.sh requests a library scan through the API afterwards. Key: Audiobookshelf API key
+"homelab-automation" (Settings > API Keys), stored in gitignored `stacks/ebook2audiobook-r9/ebook2audiobook.env`
+on r9 and `scripts/audiobookshelf.env` on production. r9 trusts production's Caddy CA through
+`/srv/docker/ebook2audiobook/production-caddy-root.crt`.
 
 ## Engine choice: Kokoro-82M, not XTTSv2 (bake-off 2026-12-03)
 
