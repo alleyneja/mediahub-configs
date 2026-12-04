@@ -58,6 +58,12 @@ PLEX_PREFS = "/srv/docker/plex/Library/Application Support/Plex Media Server/Pre
 SR_ALIGN = 16000
 
 # ffmpeg from imageio-ffmpeg is linked into the venv's bin/, so keep that dir on PATH
+# VRAM cap (GiB). r9's 16 GB is shared with SubGen (Bazarr requests, ~5 GB), ebook2audiobook (~3 GB)
+# and Plex/Sunshine NVENC. Uncapped, this job peaked at 10 GB during the Dec 2026 bulk run and
+# SubGen and e2a died with CUDA OOM. A song that needs more than the cap raises OOM, is logged as
+# ERROR, keeps its original lyrics, and is retried later (error_ok_to_retry). Set before torch loads.
+VRAM_CAP_GIB = float(os.environ.get("RETIME_VRAM_GIB", "7"))
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
 
 
@@ -174,6 +180,8 @@ class Models:
         import whisperx
         from demucs.api import Separator
         self.torch, self.whisperx = torch, whisperx
+        total = torch.cuda.get_device_properties(0).total_memory
+        torch.cuda.set_per_process_memory_fraction(min(1.0, VRAM_CAP_GIB * 2**30 / total))
         self.sep = Separator(model=DEMUCS_MODEL, device="cuda", progress=False)
         self.align_model, self.meta = whisperx.load_align_model(
             language_code="en", device="cuda", model_name=ALIGN_MODEL)
@@ -383,6 +391,7 @@ def main():
         try:
             v = models.vocals16k(audio)
         except Exception as e:
+            models.torch.cuda.empty_cache()
             return item, None, f"separation: {e!r}"
         if len(v) / SR_ALIGN > MAX_SECONDS:
             return item, None, "too-long"
@@ -417,6 +426,7 @@ def main():
                 texts = [" ".join(t.split()) for _, _, t in timed]
                 verdict, shift, agree, new = judge(timed, models.line_starts(vocals, texts))
         except Exception as e:
+            models.torch.cuda.empty_cache()  # give an OOM'd song's memory back to the other GPU users
             stats["error"] += 1
             if a.apply:
                 note_error(db, p, h, repr(e))

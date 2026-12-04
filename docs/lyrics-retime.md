@@ -46,6 +46,11 @@ stable-ts 15/18 (lost its place on 3 songs), lyric-align poor on English. Detail
 | Cron | `15 9 * * *` with `flock -n /tmp/lyrics-retime.lock`: after production's 04:30 nightly / Sun 06:30 lrclib runs |
 | Models | `~/.cache/huggingface`, `~/.cache/torch` |
 
+**GPU memory is capped at 7 GB** (`RETIME_VRAM_GIB`, Dec 3 2026). Uncapped, the bulk run peaked at
+10 of 16 GB and SubGen (Bazarr) and ebook2audiobook died with CUDA out-of-memory. A song that needs
+more than the cap logs `ERROR ... OutOfMemoryError`, keeps its original lyrics and is retried later.
+If there are many of those, raise the cap a little before shortening `MAX_SECONDS`.
+
 The job pauses while a Sunshine client is connected or the GPU video encoder is busy (game
 streaming), then resumes. One lock is shared by the cron and any manual or bulk run.
 
