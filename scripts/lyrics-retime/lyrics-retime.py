@@ -62,7 +62,7 @@ SR_ALIGN = 16000
 # and Plex/Sunshine NVENC. Uncapped, this job peaked at 10 GB during the Dec 2026 bulk run and
 # SubGen and e2a died with CUDA OOM. A song that needs more than the cap raises OOM, is logged as
 # ERROR, keeps its original lyrics, and is retried later (error_ok_to_retry). Set before torch loads.
-VRAM_CAP_GIB = float(os.environ.get("RETIME_VRAM_GIB", "7"))
+VRAM_CAP_GIB = float(os.environ.get("RETIME_VRAM_GIB", "9"))
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
 

@@ -46,7 +46,9 @@ stable-ts 15/18 (lost its place on 3 songs), lyric-align poor on English. Detail
 | Cron | `15 9 * * *` with `flock -n /tmp/lyrics-retime.lock`: after production's 04:30 nightly / Sun 06:30 lrclib runs |
 | Models | `~/.cache/huggingface`, `~/.cache/torch` |
 
-**GPU memory is capped at 7 GB** (`RETIME_VRAM_GIB`, Dec 3 2026). Uncapped, the bulk run peaked at
+**GPU memory is capped at 9 GB** (`RETIME_VRAM_GIB`, Dec 3 2026; 7 GB was tried first and 5 of 30
+songs, all dense rap, failed needing one more ~2 GB block for alignment, because the next song's
+separation runs at the same time). Uncapped, the bulk run peaked at
 10 of 16 GB and SubGen (Bazarr) and ebook2audiobook died with CUDA out-of-memory. A song that needs
 more than the cap logs `ERROR ... OutOfMemoryError`, keeps its original lyrics and is retried later.
 If there are many of those, raise the cap a little before shortening `MAX_SECONDS`.
