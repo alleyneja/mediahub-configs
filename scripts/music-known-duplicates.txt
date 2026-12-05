@@ -1,0 +1,5 @@
+# Plex albums with the same artist and title that are really different albums, reviewed by Jay.
+# One "Artist | Title" per line, exactly as Plex shows them. music_library_checks.py skips these.
+Fleetwood Mac | Greatest Hits
+Jennifer Lopez | This Is Me…Then
+Collective Soul | Collective Soul

@@ -36,6 +36,10 @@ Per Lidarr track file:
 Fingerprints and lookups are cached in --home (default ~/music-audit/cache.db): unchanged files
 (same path, size, mtime) are not re-fingerprinted, and a lookup older than --max-age days is redone.
 The report goes to ~/logs/music-audit/report-YYYYMMDD-HHMMSS.csv, with a per-album summary on stdout.
+
+Library-structure checks (music_library_checks.py: Plex split/mixed/repeated/duplicate albums,
+incomplete Lidarr albums with reasons) run at the end of every full run and take ~2 minutes alone
+with --checks-only. They go to ~/logs/music-audit/checks-YYYYMMDD-HHMMSS.csv.
 """
 import argparse
 import concurrent.futures
@@ -59,6 +63,8 @@ from difflib import SequenceMatcher
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "stacks/lidarr-ytdl/patches"))
 from match_guard import artists_close  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import music_library_checks  # noqa: E402
 
 LIDARR = "http://127.0.0.1:8686/api/v1"
 LIDARR_CONFIG = "/srv/docker/lidarr/config.xml"
@@ -348,9 +354,13 @@ def main():
     ap.add_argument("--max-age", type=int, default=90, help="redo AcoustID lookups older than this (days)")
     ap.add_argument("--home", default=os.path.expanduser("~/music-audit"))
     ap.add_argument("--report-dir", default=os.path.expanduser("~/logs/music-audit"))
+    ap.add_argument("--checks-only", action="store_true", help="only the library-structure checks (fast)")
+    ap.add_argument("--no-checks", action="store_true", help="skip the library-structure checks")
     a = ap.parse_args()
     os.makedirs(a.home, exist_ok=True)
     os.makedirs(a.report_dir, exist_ok=True)
+    if a.checks_only:
+        return library_checks(a.report_dir)
 
     db = open_cache(os.path.join(a.home, "cache.db"))
     dblock = threading.Lock()
@@ -428,6 +438,28 @@ def main():
     print(f"albums with mismatches: {len(flagged)}")
     for bad, album, v in flagged[:60]:
         print(f"  {bad:3}/{v['n']:3} mismatched or length-suspect ({v['unknown']} unknown)  {album}")
+    if not a.no_checks and not (a.artist or a.album or a.limit):
+        library_checks(a.report_dir)
+    return 0
+
+
+def library_checks(report_dir):
+    """Plex/Lidarr structure checks (music_library_checks.py), written to checks-<stamp>.csv."""
+    key = lidarr_key()
+    rows = music_library_checks.run(lambda path: lidarr(path, key), log)
+    report = os.path.join(report_dir, f"checks-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}.csv")
+    with open(report, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["check", "artist", "album", "detail"])
+        w.writerows(rows)
+    counts = {}
+    for r in rows:
+        counts[r[0]] = counts.get(r[0], 0) + 1
+    print(f"checks report: {report}")
+    print("checks: " + json.dumps(dict(sorted(counts.items()))))
+    for check, artist, album, detail in rows:
+        if check != "lidarr:incomplete":
+            print(f"  {check:15} {artist} | {album}: {detail[:160]}")
     return 0
 
 
