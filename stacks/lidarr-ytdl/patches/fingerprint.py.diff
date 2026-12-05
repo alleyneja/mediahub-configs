@@ -1,0 +1,68 @@
+--- fingerprint.py.orig	2026-10-04 03:35:42.000000000 -0500
++++ fingerprint.py	2026-12-04 18:52:19.914370808 -0600
+@@ -14,6 +14,7 @@
+ 
+ import requests
+ 
++from match_guard import close_recording, recording_artists  # PATCHED (#92)
+ from version import USER_AGENT
+ 
+ logger = logging.getLogger(__name__)
+@@ -149,6 +150,7 @@
+ def verify_fingerprint(
+     filepath, expected_recording_id, acoustid_api_key, threshold=0.85,
+     expected_release_group_id=None, accept_score_threshold=0.98,
++    expected_title=None, expected_artist=None,
+ ):
+     """Verify a downloaded file matches the expected MusicBrainz recording.
+ 
+@@ -166,6 +168,12 @@
+             even when neither the recording id nor the release group match
+             (same track on a different release/edition). Kept strict so
+             genuinely wrong tracks, which fingerprint far lower, still fail.
++            PATCHED (#92): ignored when expected_title is given; see below.
++        expected_title, expected_artist: when given, a recording-id/release-
++            group mismatch is accepted only if some AcoustID recording on a
++            result >= threshold has a close title AND a shared artist
++            (match_guard.close_recording). A high score alone says which
++            recording the audio is, not that it is the one we asked for.
+ 
+     Returns:
+         Dict with "status" ("verified", "mismatch", "unverified"),
+@@ -261,6 +269,36 @@
+             "fp_data": {},
+             "matched_id": None,
+         }
++    if expected_title:
++        # PATCHED (#92): upstream accepted best score >= accept_score_threshold
++        # whatever the song was (Ye "GOOD Morning Luv" -> Rayburn Anthony
++        # "Good Morning Love" at 0.99). Require the same song by the same artist.
++        hit = close_recording(results, expected_title, expected_artist or "", threshold)
++        if hit:
++            result, recording = hit
++            logger.info(
++                "   AcoustID accepted: same song, other recording ('%s' by %s, %.2f)",
++                recording.get("title", ""), recording_artists(recording),
++                result.get("score", 0.0),
++            )
++            return {
++                "status": "verified",
++                "fp_data": {
++                    "acoustid_fingerprint_id": result.get("id"),
++                    "acoustid_score": round(result.get("score", 0.0), 4),
++                    "acoustid_recording_id": recording.get("id") or "",
++                    "acoustid_recording_title": recording.get("title") or "",
++                },
++                "matched_id": recording.get("id"),
++            }
++        best["acoustid_recording_artists"] = next(
++            (recording_artists(r) for res in results for r in res.get("recordings") or []
++             if r.get("id") == best.get("acoustid_recording_id")), "")
++        return {
++            "status": "mismatch",
++            "fp_data": best,
++            "matched_id": best["acoustid_recording_id"],
++        }
+     if best.get("acoustid_score", 0.0) >= accept_score_threshold:
+         logger.info(
+             "   AcoustID accepted on score %.2f despite MBID mismatch (%s)",

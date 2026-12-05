@@ -37,6 +37,11 @@ services:
       - ./patches/scheduler.py:/app/scheduler.py:ro
       # Duplicate-edition guard imported by scheduler.py (patches/edition_guard.py).
       - ./patches/edition_guard.py:/app/edition_guard.py:ro
+      # Right-song guard (#92): an AcoustID id mismatch must be the same song by
+      # the same artist, and an unidentified upload's title must name the track.
+      # Re-diff fingerprint.py against patches/fingerprint.py.orig on any bump.
+      - ./patches/fingerprint.py:/app/fingerprint.py:ro
+      - ./patches/match_guard.py:/app/match_guard.py:ro
     # No login on the web UI: LAN only, never port-forward.
     ports:
       - "5005:5000"

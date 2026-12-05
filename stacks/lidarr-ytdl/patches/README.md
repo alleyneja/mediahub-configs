@@ -76,3 +76,32 @@ is a new bind-mounted file (no .orig): changing it needs `docker compose restart
 `python3 patches/test_edition_guard.py`. Its companion is the audit's daily "vanished albums" report
 (scripts/lidarr-ytdl-audit.py `report_vanished_albums`): albums Lidarr no longer has whose
 downloader-named files are still on disk are posted once to #media-alerts. Report only.
+
+**Right-song guard (Dec 4 2026, `fingerprint.py` + `match_guard.py` + `processing.py`, #92):**
+- *Problem:* upstream `verify_fingerprint` accepted any file whose best AcoustID score was >= 0.98
+  "despite MBID mismatch". That score says how sure AcoustID is about *which* recording the audio
+  is, not that it's the one we wanted, so any well-known song with a similar title passed. Ye "G.O.O.D.
+  Morning, G.O.O.D. Night" got 12 wrong songs this way (Rayburn Anthony, the band Chicago, Rita Ora,
+  Wyclef Jean...). The library-wide audit found 50 such wrong songs.
+- *Fix 1 (`fingerprint.py`, new patch, `.orig`/`.diff` alongside):* when `expected_title` is passed,
+  that branch accepts only if some AcoustID recording on a result >= `threshold` (0.85) has a close
+  title AND shares an artist with the track (`match_guard.close_recording`). It looks at every listed
+  recording, not just the best: Sinatra fingerprints often list a Bing Crosby cover first. Otherwise
+  the result is `mismatch`, and the existing mismatch path runs (official album: keep; `_same_song`
+  last resort; else ban and try the next candidate). The exact-id and release-group branches are unchanged.
+- *Fix 2 (`processing.py`):* an AcoustID "no data" upload from a non-trusted uploader is rejected and
+  banned when its YouTube title doesn't name the track (`match_guard.upload_names_track`):
+  "Yugo Se Shapit Manav" for "YUGO". `_same_song`'s artist cue is now whole-word.
+- *Measured on the downloader's history (Dec 4):*
+  - Fix 1 rejects all 50 known-wrong id-mismatch accepts plus 83 title-only matches (mostly covers).
+    It keeps 445 good ones and wrongly rejects 1 (Akon "QUE CALOR").
+  - Fix 2 fails 18 of 887 unidentified keeps, nearly all wrong (a karaoke "In the Style of P. Diddy",
+    "Sorry Seems to Be the Hardest Word" for Sinatra "Sorry").
+  - It can't catch wrong songs that AcoustID itself has under the right title (Sinatra "Talk to Me" =
+    Elmore James): the library audit and a listen catch those.
+- *Known cost:* an artist credited differently in MusicBrainz and AcoustID (Lidarr "Ye", AcoustID
+  "Kanye West") fails the artist test on this branch only. Exact-id and release-group matches
+  still pass. The track then goes to the next candidate or stays Wanted, which beats a wrong song.
+- Tests: `python3 patches/test_match_guard.py`. New bind-mounted files need `docker compose up -d`.
+  **Rollback:** delete the two volume lines (`fingerprint.py`, `match_guard.py`), `git checkout`
+  `processing.py` from before this commit, `docker compose up -d`.

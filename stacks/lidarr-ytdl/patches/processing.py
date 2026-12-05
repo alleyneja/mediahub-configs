@@ -35,6 +35,7 @@ from downloader import (
     search_youtube_candidates,
 )
 from fingerprint import fingerprint_track, verify_fingerprint
+from match_guard import upload_names_track  # PATCHED (#92)
 from lidarr import get_valid_release_id, lidarr_request, lidarr_request_with_retry
 from metadata import (
     apply_replaygain_tags,
@@ -1581,7 +1582,8 @@ def _same_song(track_title, matched_title, artist, candidate):
         return False
     artist = _norm_title(artist)
     hay = _norm_title(f"{candidate.get('title', '')} {candidate.get('channel', '')}")
-    return bool(artist) and artist in hay
+    # whole words (#92): a short name like "Ye" must not match inside "Kanye"
+    return bool(artist) and re.search(rf"(^| ){re.escape(artist)}( |$)", hay) is not None
 
 
 def _build_candidate_attempt(
@@ -2208,6 +2210,10 @@ def _download_tracks(
                     accept_score_threshold=cfg.get(
                         "acoustid_accept_score", 0.98,
                     ),
+                    # PATCHED (#92): an id mismatch must be the same song by the
+                    # same artist, not just a confident fingerprint (match_guard.py)
+                    expected_title=track_title,
+                    expected_artist=f"{artist_name}, {track_artist or ''}",
                 )
 
                 if vresult is None:
@@ -2359,6 +2365,49 @@ def _download_tracks(
                         "   AcoustID has no data for '%s'; kept (official"
                         " album playlist)", track_title,
                     )
+                elif (
+                    vresult["status"] == "unverified"
+                    and not _uploader_trusted(candidate, track_artist)
+                    and not upload_names_track(
+                        track_title, candidate.get("title", ""),
+                        [artist_name, track_artist or ""],
+                    )
+                ):
+                    # PATCHED (#92): AcoustID knows nothing about this audio and the
+                    # upload's title doesn't name the track ("Yugo Se Shapit Manav"
+                    # for Ye "YUGO"). Nothing vouches for it: reject and ban.
+                    candidate_attempts_buf.append(
+                        _build_candidate_attempt(
+                            candidate,
+                            CandidateOutcome.REJECTED_LOW_SCORE,
+                            expected_recording_id,
+                            error_message="unverified and upload title doesn't name the track",
+                        )
+                    )
+                    logger.info(
+                        "   Rejected '%s' for '%s': no AcoustID data and the"
+                        " title doesn't name the track. Trying another candidate.",
+                        candidate.get("title", ""), track_title,
+                    )
+                    _cleanup_temp_files(attempt_temp)
+                    try:
+                        models.add_banned_url(
+                            youtube_url=candidate["url"],
+                            youtube_title=candidate["title"],
+                            album_id=album_id,
+                            album_title=album_title,
+                            artist_name=artist_name,
+                            track_title=track_title,
+                            track_number=track_num,
+                        )
+                    except Exception:
+                        logger.warning(
+                            "Failed to ban URL %s", candidate["url"],
+                            exc_info=True,
+                        )
+                    track_state["youtube_url"] = ""
+                    track_state["youtube_title"] = ""
+                    continue
                 elif vresult["status"] == "unverified":
                     candidate_attempts_buf.append(
                         _build_candidate_attempt(
