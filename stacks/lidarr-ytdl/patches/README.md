@@ -105,3 +105,12 @@ downloader-named files are still on disk are posted once to #media-alerts. Repor
 - Tests: `python3 patches/test_match_guard.py`. New bind-mounted files need `docker compose up -d`.
   **Rollback:** delete the two volume lines (`fingerprint.py`, `match_guard.py`), `git checkout`
   `processing.py` from before this commit, `docker compose up -d`.
+
+**Owned-title skip narrowed (Dec 4 2026, `edition_guard.skips_owned_titles` + `processing.py`):** the
+Nov 17 skip now applies only when the wanted album is a compilation/soundtrack/DJ-mix, a single/EP, or
+an extra edition of a mostly-owned album (`owned_sibling`). An original studio album always downloads
+every track, even songs owned on a greatest-hits album. Why: Dido "Life for Rent" was left with 8 of
+12 tracks ("White Flag", "Life for Rent", "Sand in My Shoes", "Don't Leave Home" were on Greatest
+Hits), and Jay wants studio albums complete. "Live" and "Remix" albums don't count as reuse: those
+are different recordings under the same titles. If the album lookup fails, the downloader no longer
+skips anything (it downloads every track). Tests: `python3 patches/test_edition_guard.py`.

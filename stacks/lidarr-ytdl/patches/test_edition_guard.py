@@ -39,5 +39,25 @@ class Guard(unittest.TestCase):
         self.assertEqual(g.owned_sibling(lib[2], lib)["id"], 2)
 
 
+class SkipOwnedTitles(unittest.TestCase):
+    def a(self, i, title, typ="Album", sec=(), have=0, total=10):
+        d = alb(i, title, have, total); d.update(albumType=typ, secondaryTypes=list(sec)); return d
+
+    def test_studio_album_never_skips(self):
+        lib = [self.a(1, "Greatest Hits", sec=["Compilation"], have=31, total=31), self.a(2, "Life for Rent")]
+        self.assertFalse(g.skips_owned_titles(lib[1], lib))
+
+    def test_compilation_single_and_edition_skip(self):
+        lib = [self.a(1, "Daydream", have=13, total=13), self.a(2, "Daydream (30th Anniversary)"),
+               self.a(3, "Greatest Hits", sec=["Compilation"]), self.a(4, "White Flag", typ="Single")]
+        self.assertTrue(g.skips_owned_titles(lib[1], lib))
+        self.assertTrue(g.skips_owned_titles(lib[2], lib))
+        self.assertTrue(g.skips_owned_titles(lib[3], lib))
+
+    def test_live_album_does_not_skip(self):
+        lib = [self.a(1, "Live", sec=["Live"])]
+        self.assertFalse(g.skips_owned_titles(lib[0], lib))
+
+
 if __name__ == "__main__":
     unittest.main()

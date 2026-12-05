@@ -57,3 +57,23 @@ def owned_sibling(album, artist_albums, min_owned=0.5):
         if frac >= min_owned and (best is None or frac > owned_fraction(best)):
             best = other
     return best
+
+
+# Secondary types whose tracks are normally the same recordings as the artist's albums.
+# Not "Live" or "Remix": those are different recordings under the same titles.
+_REUSE_TYPES = {"compilation", "soundtrack", "dj-mix"}
+
+
+def skips_owned_titles(album, artist_albums):
+    """Should the downloader skip songs this artist already owns elsewhere? (Dec 4 2026)
+
+    Yes for a compilation, single/EP, or an extra edition of an album that is
+    mostly owned (owned_sibling): those repeat songs Jay already has. Never for an
+    original studio album: Dido "Life for Rent" was left without "White Flag" and
+    three more because they were owned on "Greatest Hits".
+    """
+    if (album.get("albumType") or "").lower() in ("single", "ep"):
+        return True
+    if {t.lower() for t in album.get("secondaryTypes") or []} & _REUSE_TYPES:
+        return True
+    return owned_sibling(album, artist_albums) is not None

@@ -36,6 +36,7 @@ from downloader import (
 )
 from fingerprint import fingerprint_track, verify_fingerprint
 from match_guard import upload_names_track  # PATCHED (#92)
+from edition_guard import skips_owned_titles  # PATCHED (Dec 4 2026)
 from lidarr import get_valid_release_id, lidarr_request, lidarr_request_with_retry
 from metadata import (
     apply_replaygain_tags,
@@ -1251,6 +1252,16 @@ def _owned_title_matches(artist_id, album_id, tracks, cfg=None):
         cfg = load_config()
     if not cfg.get("skip_owned_titles", True) or not artist_id:
         return {}
+    # PATCHED (Dec 4 2026): only compilations, singles/EPs and extra editions skip
+    # owned songs. An original studio album is always completed (Dido "Life for
+    # Rent" was missing "White Flag" because Greatest Hits had it).
+    try:
+        artist_albums = lidarr_request(f"album?artistId={artist_id}") or []
+    except Exception:
+        artist_albums = []
+    this_album = next((a for a in artist_albums if a.get("id") == album_id), None)
+    if this_album is None or not skips_owned_titles(this_album, artist_albums):
+        return {}
     res = lidarr_request(f"track?artistId={artist_id}")
     if not isinstance(res, list):
         return {}  # lookup failed: fail open, download as before
@@ -1263,12 +1274,7 @@ def _owned_title_matches(artist_id, album_id, tracks, cfg=None):
             owned.setdefault(key, t.get("albumId"))
     if not owned:
         return {}
-    titles = {}
-    try:
-        for a in lidarr_request(f"album?artistId={artist_id}") or []:
-            titles[a.get("id")] = a.get("title", "")
-    except Exception:
-        pass
+    titles = {a.get("id"): a.get("title", "") for a in artist_albums}
     matches = {}
     for t in tracks:
         if t.get("hasFile"):

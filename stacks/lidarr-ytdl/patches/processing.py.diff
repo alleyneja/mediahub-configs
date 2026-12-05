@@ -1,5 +1,5 @@
 --- processing.py.orig	2026-10-15 12:13:50.000000000 -0500
-+++ processing.py	2026-12-04 18:52:40.373385207 -0600
++++ processing.py	2026-12-04 19:27:58.363623431 -0600
 @@ -11,8 +11,10 @@
  import os
  import re
@@ -22,15 +22,16 @@
      download_youtube_candidate,
      album_from_ytmusic_hint,
      find_album_on_ytmusic,
-@@ -30,6 +35,7 @@
+@@ -30,6 +35,8 @@
      search_youtube_candidates,
  )
  from fingerprint import fingerprint_track, verify_fingerprint
 +from match_guard import upload_names_track  # PATCHED (#92)
++from edition_guard import skips_owned_titles  # PATCHED (Dec 4 2026)
  from lidarr import get_valid_release_id, lidarr_request, lidarr_request_with_retry
  from metadata import (
      apply_replaygain_tags,
-@@ -479,7 +485,22 @@
+@@ -479,7 +486,22 @@
      """
      keys = ("trackNumber", "absoluteTrackNumber")
      if _is_multi_disc(album_tracks):
@@ -54,7 +55,7 @@
      for key in keys:
          try:
              number = int(track.get(key))
-@@ -725,8 +746,12 @@
+@@ -725,8 +747,12 @@
              {} if (force or ignore_backoff)
              else _compute_deferred_tracks(album_id, tracks, cfg)
          )
@@ -68,7 +69,7 @@
          )
  
          if len(tracks_to_download) == 0:
-@@ -1203,7 +1228,66 @@
+@@ -1203,7 +1229,71 @@
      return last_failure + wait
  
  
@@ -96,6 +97,16 @@
 +        cfg = load_config()
 +    if not cfg.get("skip_owned_titles", True) or not artist_id:
 +        return {}
++    # PATCHED (Dec 4 2026): only compilations, singles/EPs and extra editions skip
++    # owned songs. An original studio album is always completed (Dido "Life for
++    # Rent" was missing "White Flag" because Greatest Hits had it).
++    try:
++        artist_albums = lidarr_request(f"album?artistId={artist_id}") or []
++    except Exception:
++        artist_albums = []
++    this_album = next((a for a in artist_albums if a.get("id") == album_id), None)
++    if this_album is None or not skips_owned_titles(this_album, artist_albums):
++        return {}
 +    res = lidarr_request(f"track?artistId={artist_id}")
 +    if not isinstance(res, list):
 +        return {}  # lookup failed: fail open, download as before
@@ -108,12 +119,7 @@
 +            owned.setdefault(key, t.get("albumId"))
 +    if not owned:
 +        return {}
-+    titles = {}
-+    try:
-+        for a in lidarr_request(f"album?artistId={artist_id}") or []:
-+            titles[a.get("id")] = a.get("title", "")
-+    except Exception:
-+        pass
++    titles = {a.get("id"): a.get("title", "") for a in artist_albums}
 +    matches = {}
 +    for t in tracks:
 +        if t.get("hasFile"):
@@ -136,7 +142,7 @@
      """Filter tracks that need downloading.
  
      ``deferred`` is an optional map from _compute_deferred_tracks of tracks
-@@ -1218,6 +1302,8 @@
+@@ -1218,6 +1308,8 @@
                  continue
              if deferred and t.get("title", "") in deferred:
                  continue
@@ -145,7 +151,7 @@
              track_num = _track_number(t, tracks)
              track_title = t["title"]
              sanitized_track = sanitize_filename(track_title)
-@@ -1327,12 +1413,14 @@
+@@ -1327,12 +1419,14 @@
  
      if not dl_result.get("success"):
          track_state["last_download_error"] = dl_result.get("error_message", "")
@@ -160,7 +166,7 @@
      audio_ext = load_config().get("audio_format", "mp3")
      actual_file = attempt_temp + f".{audio_ext}"
      if not os.path.exists(actual_file):
-@@ -1345,6 +1433,159 @@
+@@ -1345,6 +1439,159 @@
      return dl_result, actual_file
  
  
@@ -320,7 +326,7 @@
  def _build_candidate_attempt(
      candidate, outcome, expected_recording_id,
      fp_data=None, error_message="",
-@@ -1770,6 +2011,31 @@
+@@ -1770,6 +2017,31 @@
                  _cleanup_temp_files(held_unverified[2])
              held_unverified = None
  
@@ -352,7 +358,7 @@
          for ci, candidate in _iter_candidates():
              if _skip_check():
                  _drop_held_unverified()
-@@ -1807,6 +2073,37 @@
+@@ -1807,6 +2079,37 @@
                  f"temp_{track_num:02d}_{uuid.uuid4().hex[:8]}",
              )
  
@@ -390,7 +396,7 @@
              dl_out = _download_candidate_threaded(
                  candidate, attempt_temp, progress_hook,
                  _skip_check, track_state,
-@@ -1837,6 +2134,54 @@
+@@ -1837,6 +2140,54 @@
              dl_result, actual_file = dl_out
  
              any_downloaded = True
@@ -445,7 +451,7 @@
              track_state["status"] = "tagging"
              track_state["youtube_url"] = dl_result.get(
                  "youtube_url", "",
-@@ -1865,6 +2210,10 @@
+@@ -1865,6 +2216,10 @@
                      accept_score_threshold=cfg.get(
                          "acoustid_accept_score", 0.98,
                      ),
@@ -456,7 +462,7 @@
                  )
  
                  if vresult is None:
-@@ -1910,6 +2259,31 @@
+@@ -1910,6 +2265,31 @@
                      )
                  elif vresult["status"] == "mismatch":
                      mismatch_fp = vresult["fp_data"]
@@ -488,7 +494,7 @@
                      with _results_lock:
                          verify_stats["mismatch_count"] += 1
                          mismatch_score = float(
-@@ -1991,6 +2365,49 @@
+@@ -1991,6 +2371,49 @@
                          "   AcoustID has no data for '%s'; kept (official"
                          " album playlist)", track_title,
                      )
@@ -538,7 +544,7 @@
                  elif vresult["status"] == "unverified":
                      candidate_attempts_buf.append(
                          _build_candidate_attempt(
-@@ -2030,7 +2447,18 @@
+@@ -2030,7 +2453,18 @@
                          fp_data=fp_data,
                      )
                  )
@@ -557,7 +563,7 @@
              _drop_held_unverified()
              file_size, td_id = _accept_track_file(
                  actual_file, track_num, sanitized_track,
-@@ -2056,6 +2484,68 @@
+@@ -2056,6 +2490,68 @@
              accepted = True
              break
  
@@ -626,7 +632,7 @@
          low_score_fallback = False
          # Note: best_unverified_candidate is only ever assigned in the
          # AcoustID "unverified" branch (where no fingerprint match exists).
-@@ -2130,6 +2620,10 @@
+@@ -2130,6 +2626,10 @@
                              expected_recording_id,
                          )
                      )
@@ -637,7 +643,7 @@
                      track_state["status"] = "tagging"
                      track_state["youtube_url"] = fb_result.get(
                          "youtube_url", "",
-@@ -2341,6 +2835,32 @@
+@@ -2341,6 +2841,32 @@
      return lines
  
  
@@ -670,7 +676,7 @@
  def _verify_summary_lines(verify_stats, verified_total):
      """Build (plain_field_value, md2_lines) describing AcoustID stats.
  
-@@ -2354,7 +2874,9 @@
+@@ -2354,7 +2880,9 @@
      best_rejected = verify_stats.get("best_rejected_score", 0.0)
      scores = verify_stats.get("accepted_acoustid_scores", [])
  
@@ -681,7 +687,7 @@
          return None, []
  
      parts = []
-@@ -2367,6 +2889,17 @@
+@@ -2367,6 +2895,17 @@
          parts.append(f"{mismatches} auto-banned")
      if best_rejected > 0:
          parts.append(f"best rejected {best_rejected:.2f}")
