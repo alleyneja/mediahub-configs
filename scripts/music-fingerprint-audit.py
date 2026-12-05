@@ -23,6 +23,9 @@ Per Lidarr track file:
        mismatch:other      confidently a different song altogether
        unknown:*        no fingerprint data, low score, or recordings without titles
        suspect:length   AcoustID passed it, but the album's lengths say the files are shuffled (below)
+       damaged          fpcalc failed and a full ffmpeg decode finds > 3 real errors or stops > 5 s
+                        short (#94). If the decode is only glitchy or clean, the file is fingerprinted
+                        from ffmpeg's decoded audio instead and judged as usual (note says so).
   4. Album length check. AcoustID can agree with a WRONG label: American Authors "Oh, What a Life"
      circulates as a release whose files are in alphabetical order under track-order titles, and
      enough people submitted it that AcoustID "matched" 4 of its wrong files. So, per album: if the
@@ -200,9 +203,65 @@ def fingerprint(container_path):
     out = subprocess.run(["docker", "exec", "lidarr", "fpcalc", "-json", "-length", "120", container_path],
                          capture_output=True, text=True, timeout=300)
     if out.returncode != 0:
-        raise RuntimeError("fpcalc: " + (out.stderr or out.stdout).strip()[-200:])
+        raise FpcalcError("fpcalc: " + (out.stderr or out.stdout).strip()[-200:])
     j = json.loads(out.stdout)
     return float(j["duration"]), j["fingerprint"]
+
+
+class FpcalcError(RuntimeError):
+    pass
+
+
+# ---------- decode health (issue #94) ----------
+# fpcalc gives up on the first decode error. Of 229 files it failed on (Dec 4), 100 decode fine with
+# ffmpeg (only timestamp or cover-art warnings), 47 have 1-3 errors at full length (a click at most) and
+# 82 are really damaged. So a failed fpcalc is checked with a full ffmpeg decode of the audio stream:
+# damaged files get their own verdict; the rest are fingerprinted from ffmpeg's decoded audio instead.
+
+# ffmpeg lines that are not damage: timestamp warnings, cover-art (mjpeg) noise, and per-error follow-ups
+BENIGN_DECODE = re.compile(r"non monotonically|APP fields|Error submitting packet|Error while decoding|"
+                           r"Decoding error|Task finished|Terminating thread|Nothing was written|"
+                           r"Error during demuxing")
+DAMAGE_ERRORS = 3    # more real decode errors than this = damaged
+DAMAGE_SHORT_S = 5   # decoding stops this much before the expected length = damaged (truncated)
+
+
+def parse_decode_log(stderr):
+    """(real error lines, seconds decoded) from `ffmpeg -v error -stats ... -f null -` stderr."""
+    t = re.findall(r"time=(\d+):(\d+):([\d.]+)", stderr)
+    decoded = int(t[-1][0]) * 3600 + int(t[-1][1]) * 60 + float(t[-1][2]) if t else 0.0
+    lines = [ln for ln in re.split(r"[\r\n]+", stderr) if ln.strip() and "time=" not in ln and "size=" not in ln]
+    return sum(1 for ln in lines if not BENIGN_DECODE.search(ln)), decoded
+
+
+def decode_class(errors, decoded_s, expected_s):
+    """'damaged', 'glitch' (a few errors, full length) or 'clean'."""
+    if errors > DAMAGE_ERRORS or (expected_s and decoded_s < expected_s - DAMAGE_SHORT_S):
+        return "damaged"
+    return "glitch" if errors else "clean"
+
+
+def decode_health(host):
+    out = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-stats", "-i", host, "-map", "0:a:0", "-f", "null", "-"],
+                         capture_output=True, text=True, errors="replace", timeout=600)
+    return parse_decode_log(out.stderr)
+
+
+def fingerprint_via_ffmpeg(host):
+    """fpcalc on ffmpeg's decoded audio: ffmpeg skips past bad frames where fpcalc stops."""
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", host],
+                           capture_output=True, text=True, timeout=120)
+    duration = float(probe.stdout.strip() or 0)
+    dec = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "quiet", "-i", host, "-map", "0:a:0", "-t", "120",
+                            "-f", "s16le", "-ac", "2", "-ar", "44100", "-"], stdout=subprocess.PIPE)
+    out = subprocess.run(["docker", "exec", "-i", "lidarr", "fpcalc", "-format", "s16le", "-rate", "44100",
+                          "-channels", "2", "-json", "-length", "120", "-"],
+                         stdin=dec.stdout, capture_output=True, text=True, timeout=300)
+    dec.stdout.close()
+    dec.wait()
+    if out.returncode != 0 or not out.stdout.strip():
+        raise RuntimeError("fpcalc via ffmpeg: " + (out.stderr or out.stdout).strip()[-200:])
+    return duration, json.loads(out.stdout)["fingerprint"]
 
 
 class AcoustID:
@@ -381,11 +440,22 @@ def main():
             return host, info, 0.0, ("error", "", "", 0.0, f"missing on disk: {e}")
         with dblock:
             row = db.execute("SELECT mtime_ns, size, duration, fingerprint FROM fp WHERE path=?", (host,)).fetchone()
+        decode_note = ""
         try:
             if row and row[0] == st.st_mtime_ns and row[1] == st.st_size:
                 duration, fp = row[2], row[3]
             else:
-                duration, fp = fingerprint(info["container_path"])
+                try:
+                    duration, fp = fingerprint(info["container_path"])
+                except FpcalcError as e:
+                    errors, decoded = decode_health(host)
+                    cls = decode_class(errors, decoded, info["expected_s"])
+                    if cls == "damaged":
+                        return host, info, decoded, ("damaged", "", "", 0.0,
+                                                     f"{errors} decode errors, decodes {decoded:.0f}s of "
+                                                     f"{info['expected_s']:.0f}s; {e}"[:200])
+                    duration, fp = fingerprint_via_ffmpeg(host)
+                    decode_note = f"fpcalc failed, fingerprinted via ffmpeg ({errors} decode errors)"
                 with dblock:
                     db.execute("INSERT OR REPLACE INTO fp VALUES (?,?,?,?,?)",
                                (host, st.st_mtime_ns, st.st_size, duration, fp))
@@ -401,7 +471,10 @@ def main():
                     db.execute("INSERT OR REPLACE INTO lookup VALUES (?,?,?)",
                                (key, dt.datetime.now().isoformat(timespec="seconds"), json.dumps(results)))
                     db.commit()
-            return host, info, duration, judge(info, results, names_for)
+            verdict = judge(info, results, names_for)
+            if decode_note:
+                verdict = verdict[:4] + ("; ".join(x for x in (verdict[4], decode_note) if x),)
+            return host, info, duration, verdict
         except Exception as e:
             return host, info, 0.0, ("error", "", "", 0.0, repr(e)[:200])
 
@@ -430,7 +503,7 @@ def main():
             counts[verdict] = counts.get(verdict, 0) + 1
             alb = by_album.setdefault(album_dir, {"n": 0, "bad": 0, "unknown": 0})
             alb["n"] += 1
-            alb["bad"] += verdict.startswith(("mismatch", "suspect"))
+            alb["bad"] += verdict.startswith(("mismatch", "suspect", "damaged"))
             alb["unknown"] += verdict.startswith("unknown")
     print(f"report: {report}")
     print("verdicts: " + json.dumps(dict(sorted(counts.items()))))
