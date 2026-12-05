@@ -14,7 +14,11 @@ Per Lidarr track file:
      returns the MusicBrainz recordings that audio belongs to.
   3. Verdict against what Lidarr expects for that file:
        match:recording  Lidarr's expected recording id is among AcoustID's recordings
-       match:title      same song title, different recording (remaster, edition, live take)
+       match:title      same song title, different recording (remaster, edition, live take),
+                        credited to the same artist
+       suspect:artist   same song title, but every such recording is by someone else: a cover or a
+                        namesake (lidarr-downloader once took Wyclef Jean's "Thug Angels" for Ye
+                        "Thug Angel"). The artist's MusicBrainz aliases count ("Ye" = "Kanye West").
        mismatch:shuffled   confidently another track OF THE SAME ALBUM (tracks swapped/offset)
        mismatch:other      confidently a different song altogether
        unknown:*        no fingerprint data, low score, or recordings without titles
@@ -51,11 +55,18 @@ import urllib.parse
 import urllib.request
 from difflib import SequenceMatcher
 
+# Same artist rule as lidarr-downloader's right-song guard, so both judge alike (#92).
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "stacks/lidarr-ytdl/patches"))
+from match_guard import artists_close  # noqa: E402
+
 LIDARR = "http://127.0.0.1:8686/api/v1"
 LIDARR_CONFIG = "/srv/docker/lidarr/config.xml"
 YTDL_CONFIG = "/srv/docker/lidarr-ytdl/config/config.json"
 CONTAINER_ROOT, HOST_ROOT = "/data/music", "/mnt/media/music"
 ACOUSTID = "https://api.acoustid.org/v2/lookup"
+MUSICBRAINZ = "https://musicbrainz.org/ws/2/artist/"
+NO_ARTIST_CHECK = {"various artists", "soundtrack", "various"}  # compilations: no single artist to expect
 CONFIDENT = 0.85  # AcoustID result score needed to call something a mismatch
 MIN_SCORE = 0.5  # best result below this = no usable data
 TIER = 0.05  # results within this of the best score form the top tier that decides
@@ -119,7 +130,8 @@ def expected_tracks(key, artist_filter, album_filter):
             siblings = [(s["mediumNumber"], s["absoluteTrackNumber"], s["title"]) for s in albums[t["albumId"]]
                         if s["id"] != t["id"]]
             out.append((host, {
-                "container_path": f["path"], "artist": ar["artistName"], "title": t["title"],
+                "container_path": f["path"], "artist": ar["artistName"], "artist_mbid": ar.get("foreignArtistId"),
+                "title": t["title"],
                 "recording": t.get("foreignRecordingId"), "disc": t.get("mediumNumber"),
                 "track": t.get("absoluteTrackNumber"), "expected_s": (t.get("duration") or 0) / 1000,
                 "siblings": siblings, "album_id": t["albumId"],
@@ -137,7 +149,43 @@ def open_cache(path):
         path TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, duration REAL, fingerprint TEXT)""")
     db.execute("""CREATE TABLE IF NOT EXISTS lookup (
         fp_sha1 TEXT PRIMARY KEY, at TEXT, results TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS aliases (
+        mbid TEXT PRIMARY KEY, at TEXT, names TEXT)""")
     return db
+
+
+class Aliases:
+    """An artist's MusicBrainz name + aliases, fetched only when the plain artist check fails,
+    cached in cache.db. MusicBrainz allows 1 request/s."""
+
+    def __init__(self, db, dblock):
+        self.db, self.dblock, self.lock, self.last = db, dblock, threading.Lock(), 0.0
+
+    def __call__(self, info):
+        mbid = info.get("artist_mbid")
+        if not mbid:
+            return []
+        with self.dblock:
+            hit = self.db.execute("SELECT names FROM aliases WHERE mbid=?", (mbid,)).fetchone()
+        if hit:
+            return json.loads(hit[0])
+        with self.lock:
+            wait = self.last + 1.1 - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self.last = time.monotonic()
+            try:
+                req = urllib.request.Request(MUSICBRAINZ + mbid + "?inc=aliases&fmt=json",
+                                             headers={"User-Agent": "music-fingerprint-audit/1.0"})
+                j = json.load(urllib.request.urlopen(req, timeout=30))
+            except Exception:
+                return []  # not cached: try again next run
+        names = sorted({j.get("name", "")} | {a.get("name", "") for a in j.get("aliases") or []} - {""})
+        with self.dblock:
+            self.db.execute("INSERT OR REPLACE INTO aliases VALUES (?,?,?)",
+                            (mbid, dt.datetime.now().isoformat(timespec="seconds"), json.dumps(names)))
+            self.db.commit()
+        return names
 
 
 # ---------- fingerprint + lookup ----------
@@ -178,7 +226,7 @@ class AcoustID:
         raise RuntimeError("acoustid: no answer after retries")
 
 
-def judge(info, results):
+def judge(info, results, aliases=None):
     """(verdict, acoustid_title, acoustid_artist, score, note)
 
     Only the TOP TIER of results (within TIER of the best score) decides anything. Lower results
@@ -197,9 +245,24 @@ def judge(info, results):
     titled = [rec for rec in recs if rec.get("title")]
     if not titled:
         return "unknown:untitled", "", "", best, ""
-    for rec in titled:
-        if same_title(rec["title"], info["title"]):
-            return "match:title", rec["title"], artists(rec), best, ""
+    same = [rec for rec in titled if same_title(rec["title"], info["title"])]
+    if same:
+        # The artist may sit on any confident result, not only the top tier: a Sinatra
+        # fingerprint often lists a Bing Crosby cover first.
+        same += [rec for r in results if r.get("score", 0) >= CONFIDENT
+                 for rec in r.get("recordings", []) if rec.get("title") and rec not in same
+                 and same_title(rec["title"], info["title"])]
+        credited = [rec for rec in same if artists(rec)]
+        if not credited or norm(info["artist"]) in {norm(x) for x in NO_ARTIST_CHECK}:
+            return "match:title", same[0]["title"], artists(same[0]), best, ""
+        ok = next((rec for rec in credited if artists_close(info["artist"], artists(rec))), None)
+        if not ok and aliases:
+            names = aliases(info)
+            ok = next((rec for rec in credited for n in names if artists_close(n, artists(rec))), None)
+        if ok:
+            return "match:title", ok["title"], artists(ok), best, ""
+        return ("suspect:artist", credited[0]["title"], artists(credited[0]), best,
+                f"same title, but AcoustID credits {artists(credited[0])}")
     # most common title in the top tier = what the audio is
     names = {}
     for rec in titled:
@@ -292,6 +355,7 @@ def main():
     db = open_cache(os.path.join(a.home, "cache.db"))
     dblock = threading.Lock()
     aid = AcoustID(json.load(open(YTDL_CONFIG))["acoustid_api_key"])
+    names_for = Aliases(db, dblock)
     log("reading Lidarr")
     items = expected_tracks(lidarr_key(), a.artist, a.album)
     if a.limit:
@@ -327,7 +391,7 @@ def main():
                     db.execute("INSERT OR REPLACE INTO lookup VALUES (?,?,?)",
                                (key, dt.datetime.now().isoformat(timespec="seconds"), json.dumps(results)))
                     db.commit()
-            return host, info, duration, judge(info, results)
+            return host, info, duration, judge(info, results, names_for)
         except Exception as e:
             return host, info, 0.0, ("error", "", "", 0.0, repr(e)[:200])
 
