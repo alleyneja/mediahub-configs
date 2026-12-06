@@ -3,6 +3,10 @@
         href: https://plex.lan
         description: Media server
         icon: plex.png
+    - Tautulli:
+        href: https://tautulli.lan
+        description: Plex watch history & stats (Jay only)
+        icon: tautulli.png
     - Threadfin:
         href: https://threadfin.lan/web
         description: IPTV proxy & channel manager
