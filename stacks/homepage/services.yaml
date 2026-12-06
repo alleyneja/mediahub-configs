@@ -3,10 +3,6 @@
         href: https://plex.lan
         description: Media server
         icon: plex.png
-    - Tautulli:
-        href: https://tautulli.lan
-        description: Plex watch history & stats (Jay only)
-        icon: tautulli.png
     - Threadfin:
         href: https://threadfin.lan/web
         description: IPTV proxy & channel manager
@@ -20,10 +16,6 @@
         href: https://audiobookshelf.lan
         description: Audiobook & podcast server
         icon: audiobookshelf.png
-    - ebook2audiobook:
-        href: http://100.121.244.45:7860
-        description: Make an audiobook from an epub (r9 GPU; Tailscale only, no login)
-        icon: mdi-book-music
     - Kavita:
         href: https://kavita.lan
         description: Manga & comic reader
@@ -135,6 +127,10 @@
         href: https://metube.lan
         description: Video downloader (yt-dlp)
         icon: metube.png
+    - ebook2audiobook:
+        href: http://100.121.244.45:7860
+        description: Make an audiobook from an epub (r9 GPU; Tailscale only, no login)
+        icon: mdi-book-music
 - Infrastructure:
     - Portainer:
         href: https://portainer.lan
@@ -190,6 +186,10 @@
         href: https://grafana.lan
         description: Fleet container logs (Loki), 90 days
         icon: grafana.png
+    - Tautulli:
+        href: https://tautulli.lan
+        description: Plex watch history & stats (Jay only)
+        icon: tautulli.png
 - Personal Cloud:
     - Immich:
         href: https://immich.lan
