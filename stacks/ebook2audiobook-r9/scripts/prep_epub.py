@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean an epub before ebook2audiobook converts it.
 
-    prep_epub.py <in.epub> <out.epub> [--drop REGEX]... [--list]
+    prep_epub.py <in.epub> <out.epub> [--drop REGEX]... [--verse] [--list]
 
 1. Drops documents nobody wants read aloud, matched on the document's first line of
    text (DEFAULT_DROP below, plus any --drop), and documents with no text at all
@@ -11,6 +11,11 @@
 2. Spells out decades: e2a reads "1960s" as "one thousand, nine hundred and sixtys"
    (its year2words() only matches bare 4-digit years). "1960s" -> "nineteen-sixties",
    "'60s"/"’60s" -> "sixties".
+
+3. --verse (poetry epubs, e.g. Wilson's Odyssey): removes margin line-number spans
+   (class "right-num", which e2a reads aloud as "ten", "twenty"...) and joins each
+   <div class="block"> of one-<p>-per-line verse into a single paragraph, so the voice
+   pauses at punctuation instead of at every line break.
 
 --list prints each document's first line and whether it would be dropped, writes nothing.
 Stdlib only. Run with python3 -I.
@@ -49,8 +54,17 @@ def first_line(raw):
     return lines[0] if lines else ''
 
 
+def verse(s):
+    s = re.sub(r'\s*<span class="right-num">\s*\d*\s*</span>', '', s)
+    def join(m):
+        return re.sub(r'</p>\s*<p\b[^>]*>', ' ', m.group(0))
+    return re.sub(r'<div class="block">.*?</div>', join, s, flags=re.S)
+
+
 def main():
     args = sys.argv[1:]
+    do_verse = '--verse' in args
+    args = [a for a in args if a != '--verse']
     listing = '--list' in args
     drops = list(DEFAULT_DROP)
     while '--drop' in args:
@@ -99,6 +113,8 @@ def main():
                 s = data.decode('utf-8', 'replace')
                 if rel == nav_href:
                     s = re.sub(r'<li>\s*<a[^>]*href="([^"#]+)[^"]*"[^>]*>.*?</a>\s*</li>', lambda m: '' if m.group(1) in drop else m.group(0), s, flags=re.S)
+                if do_verse:
+                    s = verse(s)
                 data = decades(s).encode('utf-8')
             elif rel.endswith('.ncx'):
                 s = data.decode('utf-8')
