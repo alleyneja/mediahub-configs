@@ -30,3 +30,10 @@ grafana.lan {
 	log
 	reverse_proxy grafana:3000
 }
+
+# Tautulli (Plex session history, stacks/tautulli-r9). Jay-only: shows every user's IPs and viewing history.
+tautulli.lan {
+	tls internal
+	log
+	reverse_proxy tautulli:8181
+}

@@ -1,0 +1,34 @@
+# Tautulli on mediahub-r9: Plex session history and stats (who watched what, when they started/paused/stopped,
+# direct play vs transcode, Live TV included). Added 2026-12-05.
+#
+# WHY it exists: Plex itself keeps no history of pauses, partial plays or Live TV (metadata_item_views only records
+# finished library views), and its logs rotate out in about a day. That gap blocked mediahub-issues#48 and makes
+# every buffering / audio-drop / IPTV "too many connections" investigation a log-archaeology job.
+#
+# WHY on r9: Plex lives here (stacks/plex-r9, the only Plex server). Tautulli only talks to Plex's API; it never
+# touches media files. Data: /srv/docker/tautulli (NVMe). History starts the day it was installed, nothing earlier.
+#
+# Plex is network_mode: host, so Tautulli reaches it at r9's LAN address 192.168.0.22:32400 (set in Tautulli's
+# own config.ini, not here). No published port: caddy-r9 serves https://tautulli.lan by container name.
+# Access: Jay only, tailnet/.lan only. Do NOT give shared users access or expose it publicly: it shows every
+# user's IP address and viewing history.
+services:
+  tautulli:
+    # Pinned, like every image on this fleet (no blanket auto-updates). v2.19.1 released 2026-11-10.
+    image: tautulli/tautulli:v2.19.1
+    container_name: tautulli
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=America/Chicago
+    volumes:
+      - /srv/docker/tautulli:/config
+      # Read-only: lets Tautulli's log viewer show Plex Media Server logs.
+      - "/srv/docker/plex/Library/Application Support/Plex Media Server/Logs:/plex_logs:ro"
+    networks:
+      - r9_internal
+    restart: unless-stopped
+
+networks:
+  r9_internal:
+    external: true
