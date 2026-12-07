@@ -29,7 +29,13 @@ import zipfile
 DEFAULT_DROP = [r'^Cover$', r'^Contents\b', r'^Table of Contents', r'^Praise\b', r'^Other (Works|Books)',
                 r'^Also by\b', r'^Credits$', r'^Copyright\b', r'^About the Publisher', r'^Footnotes$',
                 r'^\*',  # one-footnote documents (Calibre splits each into its own file)
-                r'^Index$']
+                r'^Index$',
+                # publisher/legal/promo pages found in the Calibre library (Dec 2026 dry run)
+                r'(?i)^(international )?(acclaim|praise) for', r'(?i)^other titles by', r'(?i)^[a-z.\' ]*books? by\b',
+                r'(?i)^about the author', r'(?i)^(text )?copyright ©', r'(?i)^this book is a work of fiction',
+                r'(?i)^(penguin|berkley)\b', r'(?i)^a .{0,40} press book', r'(?i)^more from\b', r'(?i)^visit\b',
+                r'(?i)^(arthur a\. levine books|jeremy p\. tarcher)', r'(?i)^first published in',
+                r'(?i)^the complete works of']
 TENS = {0: 'hundreds', 1: 'tens', 2: 'twenties', 3: 'thirties', 4: 'forties', 5: 'fifties',
         6: 'sixties', 7: 'seventies', 8: 'eighties', 9: 'nineties'}
 CENT = {10: 'ten', 11: 'eleven', 12: 'twelve', 13: 'thirteen', 14: 'fourteen', 15: 'fifteen',
@@ -89,7 +95,7 @@ def main():
         if not href or href == nav_href:
             continue
         fl = first_line(zi.read(posixpath.join(base, href)).decode('utf-8', 'replace'))
-        hit = (not fl) or any(re.search(p, fl) for p in drops)
+        hit = (not fl) or any(re.search(p, fl, re.I) for p in drops)
         if hit:
             drop.add(href)
         if listing:
