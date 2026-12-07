@@ -75,5 +75,58 @@ class UploadTitle(unittest.TestCase):
             self.assertFalse(g.upload_names_track(track, upload, artists), (track, upload))
 
 
+class VersionTags(unittest.TestCase):
+    """#95: a version-tagged track must not accept the plain version, or the reverse."""
+    def test_tagged_want_rejects_plain_recording(self):
+        for want in ["Always Be My Baby (Def Classic radio version)", "Forever (live at Tokyo Dome)",
+                     "Underneath the Stars (Drifting re\u2010mix)", "I Am Free (writing session rough demo)",
+                     "One Sweet Day (Chucky\u2019s remix)"]:
+            plain = want.split(" (")[0]
+            self.assertFalse(g.titles_close(want, plain), want)
+
+    def test_plain_want_rejects_tagged_recording(self):
+        self.assertFalse(g.titles_close("Forever", "Forever (live at Tokyo Dome)"))
+        self.assertFalse(g.titles_close("Housequake", "Housequake (7Minutes MoQuake) - remix"))
+
+    def test_same_tags_still_match(self):
+        self.assertTrue(g.titles_close("Fantasy (Def club mix)", "Fantasy (Def Club Mix)"))
+        self.assertTrue(g.titles_close("Underneath the Stars (Drifting re\u2010mix)", "Underneath the Stars (Drifting Remix)"))
+        self.assertTrue(g.titles_close("Forever (live at Tokyo Dome)", "Forever (Live at Tokyo Dome)"))
+
+    def test_non_version_brackets_still_ignored(self):
+        self.assertTrue(g.titles_close("Magic Man", "Magic Man (feat. Common)"))
+        self.assertTrue(g.titles_close("Fantasy", "Fantasy (2015 Remastered)"))
+        self.assertTrue(g.titles_close("Fantasy", "Fantasy (Album Version)"))
+
+    def test_song_names_containing_a_tag_word(self):
+        self.assertTrue(g.titles_close("Live Forever", "Live Forever"))
+        self.assertTrue(g.upload_names_track("Live Forever", "Oasis - Live Forever (Official Audio)", ["Oasis"]))
+        self.assertTrue(g.upload_names_track("Mix Up", "Artist - Mix Up", ["Artist"]))
+
+    def test_upload_version_mismatch(self):
+        no = [
+            ("Forever", "Prince - Forever In My Life - Audio only (live)", ["Prince"]),
+            ("Forever in My Life", "Prince - Forever In My Life - Audio only (live)", ["Prince"]),
+            ("Starfish and Coffee", "Prince - Starfish and Coffee with the Muppets (live TV)", ["Prince"]),
+            ("Always Be My Baby (Def Classic radio version)", "Mariah Carey - Always Be My Baby (Official Audio)", ["Mariah Carey"]),
+            ("Underneath the Stars (Drifting re\u2010mix)", "Mariah Carey - Underneath the Stars", ["Mariah Carey"]),
+            ("Housequake", "Prince - Housequake (7Minutes MoQuake) remix", ["Prince"]),
+        ]
+        for track, upload, artists in no:
+            self.assertFalse(g.upload_names_track(track, upload, artists), (track, upload))
+
+    def test_upload_matching_version(self):
+        yes = [
+            ("Forever (live at Tokyo Dome)", "Mariah Carey - Forever (Live at Tokyo Dome)", ["Mariah Carey"]),
+            ("Fantasy (Def club mix)", "Mariah Carey - Fantasy - Def Club Mix", ["Mariah Carey"]),
+            ("Housequake", "Prince - Housequake (Official Audio)", ["Prince"]),
+        ]
+        for track, upload, artists in yes:
+            self.assertTrue(g.upload_names_track(track, upload, artists), (track, upload))
+
+    def test_artist_name_with_tag_word_is_ignored(self):
+        self.assertTrue(g.upload_names_track("Sorry", "Live - Sorry (Official Video)", ["Live"]))
+
+
 if __name__ == "__main__":
     unittest.main()

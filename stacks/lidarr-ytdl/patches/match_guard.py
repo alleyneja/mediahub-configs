@@ -49,6 +49,34 @@ def core_title(title):
     return " ".join(_TEXTSPEAK.get(w, w) for w in norm(title).split())
 
 
+# Version markers: "Forever (live at Tokyo Dome)" is not "Forever" (#95). Words that
+# only say which master or credit it is (remastered, feat., album version) are not here.
+_VERSION_WORDS = {
+    "remix": "mix", "remixed": "mix", "mix": "mix", "live": "live", "demo": "demo",
+    "acoustic": "acoustic", "instrumental": "instrumental", "session": "session",
+    "sessions": "session", "unplugged": "unplugged", "extended": "extended",
+    "radio": "radio", "edit": "edit", "reprise": "reprise", "dub": "dub",
+    "rough": "rough", "karaoke": "karaoke", "cappella": "cappella", "cover": "cover",
+}
+
+
+def version_tags(title, own_words=()):
+    """Version markers in a title, bracketed or not: {"mix"}, {"live"}, ...
+    own_words are words of the song's own name ("Live Forever") and never count."""
+    text = re.sub(r"\bre[\s\-\u2010-\u2015]+mix", "remix", (title or "").lower())
+    return {_VERSION_WORDS[w] for w in norm(text).split()
+            if w in _VERSION_WORDS and w not in own_words}
+
+
+def same_version(want, got, strip=()):
+    """True unless one title carries a version marker the other lacks, in either
+    direction. strip: artist names to ignore in the candidate ("Live", "The Mix")."""
+    own = set(norm(core_title(want)).split())
+    for a in strip:
+        got = re.sub(rf"(?i)(^|\W){re.escape(a)}(\W|$)", " ", got or "")
+    return version_tags(want, own) == version_tags(got, own)
+
+
 def _close(a, b, ratio):
     return a == b or difflib.SequenceMatcher(None, a, b).ratio() >= ratio
 
@@ -56,7 +84,7 @@ def _close(a, b, ratio):
 def titles_close(want, got):
     """Same song name, allowing small spelling differences."""
     a, b = core_title(want), core_title(got)
-    return bool(a and b) and _close(a, b, TITLE_RATIO)
+    return bool(a and b) and _close(a, b, TITLE_RATIO) and same_version(want, got)
 
 
 def _artist_words(text):
@@ -101,6 +129,8 @@ def upload_names_track(track_title, upload_title, artists=()):
     """
     if not core_title(track_title):
         return True  # nothing to compare: don't block
+    if not same_version(track_title, upload_title, strip=artists):
+        return False  # a live/remix/demo upload for a studio track, or the reverse (#95)
     # The track's name in its usual forms: "Paddington Freestyle", "Mi Burrito Sabanero"
     # (before " - Tuki Tuki"), "Pienso en tu mira" (after "CAP.III CELOS:").
     wants = {core_title(track_title), norm(track_title)}
