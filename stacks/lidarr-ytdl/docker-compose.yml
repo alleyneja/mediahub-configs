@@ -42,6 +42,8 @@ services:
       # Re-diff fingerprint.py against patches/fingerprint.py.orig on any bump.
       - ./patches/fingerprint.py:/app/fingerprint.py:ro
       - ./patches/match_guard.py:/app/match_guard.py:ro
+      # yt-dlp startup update loop fix: version strings compared as text (2026.12.06 vs 2026.12.6).
+      - ./patches/app.py:/app/app.py:ro
     # No login on the web UI: LAN only, never port-forward.
     ports:
       - "5005:5000"

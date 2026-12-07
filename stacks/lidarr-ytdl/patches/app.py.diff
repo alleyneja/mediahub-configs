@@ -1,0 +1,24 @@
+--- patches/app.py.orig	2026-10-15 12:20:28.000000000 -0500
++++ patches/app.py	2026-12-07 13:51:15.575784735 -0600
+@@ -2064,6 +2064,10 @@
+         return None
+ 
+ 
++def _ytdlp_ver_key(v):
++    return tuple(int(x) if x.isdigit() else x for x in (v or "").split("."))
++
++
+ def _startup_ytdlp_update():
+     current = get_ytdlp_version()
+     logger.info("Checking for yt-dlp updates (installed: %s)...", current)
+@@ -2071,7 +2075,9 @@
+     if not latest:
+         logger.warning("Could not reach PyPI to check yt-dlp version")
+         return
+-    if current == latest:
++    # PATCHED (#95 follow-up): yt-dlp reports "2026.12.06", PyPI says "2026.12.6";
++    # the plain string compare never matched, so startup restarted forever.
++    if _ytdlp_ver_key(current) == _ytdlp_ver_key(latest):
+         logger.info("yt-dlp %s is up to date", current)
+         return
+     logger.info("Updating yt-dlp %s -> %s...", current, latest)

@@ -114,3 +114,11 @@ every track, even songs owned on a greatest-hits album. Why: Dido "Life for Rent
 Hits), and Jay wants studio albums complete. "Live" and "Remix" albums don't count as reuse: those
 are different recordings under the same titles. If the album lookup fails, the downloader no longer
 skips anything (it downloads every track). Tests: `python3 patches/test_edition_guard.py`.
+
+# app.py: yt-dlp startup update loop (Dec 7)
+
+`app.py` replaces `/app/app.py`. `_startup_ytdlp_update` compared the installed yt-dlp
+version ("2026.12.06") with PyPI's normalized one ("2026.12.6") as text, never matched,
+and restarted itself about once a second after any recreate. The patch compares the
+versions as integer tuples. `app.py.orig` / `app.py.diff` as for the other patches.
+**On an image bump:** diff `app.py.orig` against the new `/app/app.py`; drop the patch if upstream fixed it.
