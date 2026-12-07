@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean an epub before ebook2audiobook converts it.
 
-    prep_epub.py <in.epub> <out.epub> [--drop REGEX]... [--verse] [--list]
+    prep_epub.py <in.epub> <out.epub> [--drop REGEX]... [--dropfile REGEX]... [--verse] [--list]
 
 1. Drops documents nobody wants read aloud, matched on the document's first line of
    text (DEFAULT_DROP below, plus any --drop), and documents with no text at all
@@ -16,6 +16,9 @@
    (class "right-num", which e2a reads aloud as "ten", "twenty"...) and joins each
    <div class="block"> of one-<p>-per-line verse into a single paragraph, so the voice
    pauses at punctuation instead of at every line break.
+
+--dropfile REGEX drops documents whose file name (href) matches, for sample chapters of the
+next book and similar that have no telling first line.
 
 --list prints each document's first line and whether it would be dropped, writes nothing.
 Stdlib only. Run with python3 -I.
@@ -71,6 +74,9 @@ def main():
     args = sys.argv[1:]
     do_verse = '--verse' in args
     args = [a for a in args if a != '--verse']
+    dropfiles = []
+    while '--dropfile' in args:
+        i = args.index('--dropfile'); dropfiles.append(args[i + 1]); del args[i:i + 2]
     listing = '--list' in args
     drops = list(DEFAULT_DROP)
     while '--drop' in args:
@@ -95,7 +101,7 @@ def main():
         if not href or href == nav_href:
             continue
         fl = first_line(zi.read(posixpath.join(base, href)).decode('utf-8', 'replace'))
-        hit = (not fl) or any(re.search(p, fl, re.I) for p in drops)
+        hit = (not fl) or any(re.search(p, fl, re.I) for p in drops) or any(re.search(p, href) for p in dropfiles)
         if hit:
             drop.add(href)
         if listing:
