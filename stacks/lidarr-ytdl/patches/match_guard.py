@@ -155,3 +155,20 @@ def upload_names_track(track_title, upload_title, artists=()):
                             and len(g) <= len(w) * 2 + 8):
                         return True
     return False
+
+
+def too_long(real_sec, expected_sec, tolerance, title=""):
+    """Reason a downloaded file runs long, or "" if acceptable (#95).
+
+    Catches a music-video intro or outro on the right song: YouTube's *listed*
+    length can match MusicBrainz while the stream served is 10-30 s longer.
+    A version-tagged title (live, extended, remix...) gets 10% extra, since those
+    recordings run long more often and MusicBrainz lengths are rougher for them.
+    """
+    if real_sec <= 0 or expected_sec <= 0:
+        return ""
+    allowed = tolerance + (expected_sec * 0.10 if version_tags(title) else 0)
+    if real_sec > expected_sec + allowed:
+        return (f"file is {real_sec:.0f}s, longer than the expected"
+                f" {expected_sec:.0f}s (intro/outro or a different cut)")
+    return ""

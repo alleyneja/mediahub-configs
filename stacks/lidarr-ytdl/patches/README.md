@@ -122,3 +122,14 @@ version ("2026.12.06") with PyPI's normalized one ("2026.12.6") as text, never m
 and restarted itself about once a second after any recreate. The patch compares the
 versions as integer tuples. `app.py.orig` / `app.py.diff` as for the other patches.
 **On an image bump:** diff `app.py.orig` against the new `/app/app.py`; drop the patch if upstream fixed it.
+
+# Too-long check (#95, Dec 7)
+
+`_too_short` only judged shortness, so a right-song upload with a music-video intro
+(Dierks Bentley +17 s and +12 s, Kenny Chesney "Summertime" +28 s) passed: the *listed*
+length matched MusicBrainz, the stream served did not. `match_guard.too_long` now
+compares the measured file with the MusicBrainz length. More than `duration_tolerance`
+(10 s) over is a problem; version-tagged titles (live, extended...) get 10% extra.
+Over by more than 25% the candidate is rejected and its URL banned; over by less it is
+held as a last resort (like a shorter cut), so a clean upload wins and an intro'd one
+is still better than no song.

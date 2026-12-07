@@ -1,5 +1,5 @@
---- processing.py.orig	2026-10-15 12:13:50.000000000 -0500
-+++ processing.py	2026-12-04 19:27:58.363623431 -0600
+--- patches/processing.py.orig	2026-10-15 12:13:50.000000000 -0500
++++ patches/processing.py	2026-12-07 17:58:25.817518670 -0600
 @@ -11,8 +11,10 @@
  import os
  import re
@@ -26,7 +26,7 @@
      search_youtube_candidates,
  )
  from fingerprint import fingerprint_track, verify_fingerprint
-+from match_guard import upload_names_track  # PATCHED (#92)
++from match_guard import upload_names_track, too_long  # PATCHED (#92, #95)
 +from edition_guard import skips_owned_titles  # PATCHED (Dec 4 2026)
  from lidarr import get_valid_release_id, lidarr_request, lidarr_request_with_retry
  from metadata import (
@@ -396,7 +396,7 @@
              dl_out = _download_candidate_threaded(
                  candidate, attempt_temp, progress_hook,
                  _skip_check, track_state,
-@@ -1837,6 +2140,54 @@
+@@ -1837,6 +2140,67 @@
              dl_result, actual_file = dl_out
  
              any_downloaded = True
@@ -415,6 +415,19 @@
 +                # verified below, then held as a last resort.
 +                short_note = f"shorter cut, {short_reason}"
 +                short_reason = ""
++            if not short_reason and not short_note:
++                # PATCHED (#95): a file well over the expected length has an intro
++                # or outro; a modest overrun is held as a last resort like a short cut.
++                long_reason = too_long(
++                    real_sec, expected_sec,
++                    float(load_config().get("duration_tolerance", 10)),
++                    track_title,
++                )
++                if long_reason:
++                    if real_sec > expected_sec * (1 + SHORT_FALLBACK_FRACTION):
++                        short_reason = long_reason
++                    else:
++                        short_note = f"longer cut, {long_reason}"
 +            if short_reason:
 +                candidate_attempts_buf.append(
 +                    _build_candidate_attempt(
@@ -451,7 +464,7 @@
              track_state["status"] = "tagging"
              track_state["youtube_url"] = dl_result.get(
                  "youtube_url", "",
-@@ -1865,6 +2216,10 @@
+@@ -1865,6 +2229,10 @@
                      accept_score_threshold=cfg.get(
                          "acoustid_accept_score", 0.98,
                      ),
@@ -462,7 +475,7 @@
                  )
  
                  if vresult is None:
-@@ -1910,6 +2265,31 @@
+@@ -1910,6 +2278,31 @@
                      )
                  elif vresult["status"] == "mismatch":
                      mismatch_fp = vresult["fp_data"]
@@ -494,7 +507,7 @@
                      with _results_lock:
                          verify_stats["mismatch_count"] += 1
                          mismatch_score = float(
-@@ -1991,6 +2371,49 @@
+@@ -1991,6 +2384,49 @@
                          "   AcoustID has no data for '%s'; kept (official"
                          " album playlist)", track_title,
                      )
@@ -544,7 +557,7 @@
                  elif vresult["status"] == "unverified":
                      candidate_attempts_buf.append(
                          _build_candidate_attempt(
-@@ -2030,7 +2453,18 @@
+@@ -2030,7 +2466,18 @@
                          fp_data=fp_data,
                      )
                  )
@@ -563,7 +576,7 @@
              _drop_held_unverified()
              file_size, td_id = _accept_track_file(
                  actual_file, track_num, sanitized_track,
-@@ -2056,6 +2490,68 @@
+@@ -2056,6 +2503,68 @@
              accepted = True
              break
  
@@ -632,7 +645,7 @@
          low_score_fallback = False
          # Note: best_unverified_candidate is only ever assigned in the
          # AcoustID "unverified" branch (where no fingerprint match exists).
-@@ -2130,6 +2626,10 @@
+@@ -2130,6 +2639,10 @@
                              expected_recording_id,
                          )
                      )
@@ -643,7 +656,7 @@
                      track_state["status"] = "tagging"
                      track_state["youtube_url"] = fb_result.get(
                          "youtube_url", "",
-@@ -2341,6 +2841,32 @@
+@@ -2341,6 +2854,32 @@
      return lines
  
  
@@ -676,7 +689,7 @@
  def _verify_summary_lines(verify_stats, verified_total):
      """Build (plain_field_value, md2_lines) describing AcoustID stats.
  
-@@ -2354,7 +2880,9 @@
+@@ -2354,7 +2893,9 @@
      best_rejected = verify_stats.get("best_rejected_score", 0.0)
      scores = verify_stats.get("accepted_acoustid_scores", [])
  
@@ -687,7 +700,7 @@
          return None, []
  
      parts = []
-@@ -2367,6 +2895,17 @@
+@@ -2367,6 +2908,17 @@
          parts.append(f"{mismatches} auto-banned")
      if best_rejected > 0:
          parts.append(f"best rejected {best_rejected:.2f}")

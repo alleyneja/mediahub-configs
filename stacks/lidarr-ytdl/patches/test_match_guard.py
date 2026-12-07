@@ -128,5 +128,24 @@ class VersionTags(unittest.TestCase):
         self.assertTrue(g.upload_names_track("Sorry", "Live - Sorry (Official Video)", ["Live"]))
 
 
+class TooLong(unittest.TestCase):
+    """#95: right song with a video intro. Real cases from #94."""
+    def test_intro_cases_flagged(self):
+        for real, want in [(216.0, 199.0), (190.0, 178.0), (232.0, 204.0)]:  # +17 +12 +28 s
+            self.assertTrue(g.too_long(real, want, 10, "How Am I Doin'"), (real, want))
+
+    def test_normal_rounding_passes(self):
+        self.assertEqual(g.too_long(246.8, 240.7, 10, "Forever"), "")
+        self.assertEqual(g.too_long(205.0, 199.0, 10, "Song"), "")
+
+    def test_unknown_lengths_never_block(self):
+        self.assertEqual(g.too_long(0, 200, 10), "")
+        self.assertEqual(g.too_long(300, 0, 10), "")
+
+    def test_version_tagged_gets_extra_room(self):
+        self.assertEqual(g.too_long(250.0, 230.0, 10, "Forever (live at Tokyo Dome)"), "")
+        self.assertTrue(g.too_long(250.0, 230.0, 10, "Forever"))
+
+
 if __name__ == "__main__":
     unittest.main()

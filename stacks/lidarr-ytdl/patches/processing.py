@@ -35,7 +35,7 @@ from downloader import (
     search_youtube_candidates,
 )
 from fingerprint import fingerprint_track, verify_fingerprint
-from match_guard import upload_names_track  # PATCHED (#92)
+from match_guard import upload_names_track, too_long  # PATCHED (#92, #95)
 from edition_guard import skips_owned_titles  # PATCHED (Dec 4 2026)
 from lidarr import get_valid_release_id, lidarr_request, lidarr_request_with_retry
 from metadata import (
@@ -2155,6 +2155,19 @@ def _download_tracks(
                 # verified below, then held as a last resort.
                 short_note = f"shorter cut, {short_reason}"
                 short_reason = ""
+            if not short_reason and not short_note:
+                # PATCHED (#95): a file well over the expected length has an intro
+                # or outro; a modest overrun is held as a last resort like a short cut.
+                long_reason = too_long(
+                    real_sec, expected_sec,
+                    float(load_config().get("duration_tolerance", 10)),
+                    track_title,
+                )
+                if long_reason:
+                    if real_sec > expected_sec * (1 + SHORT_FALLBACK_FRACTION):
+                        short_reason = long_reason
+                    else:
+                        short_note = f"longer cut, {long_reason}"
             if short_reason:
                 candidate_attempts_buf.append(
                     _build_candidate_attempt(
