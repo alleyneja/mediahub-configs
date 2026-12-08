@@ -281,6 +281,15 @@ def find_audio(lrc_path):
     for ext in AUDIO_EXTS:
         if os.path.exists(stem + ext):
             return stem + ext
+    # Case-insensitive fallback: Fabolous "Real Talk" files are ".Mp3" (17 lyrics never re-timed).
+    d, base = os.path.dirname(stem), os.path.basename(stem).lower()
+    try:
+        for f in sorted(os.listdir(d)):
+            low = f.lower()
+            if low.startswith(base) and low[len(base):] in AUDIO_EXTS:
+                return os.path.join(d, f)
+    except OSError:
+        pass
     return None
 
 
