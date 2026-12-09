@@ -23,8 +23,11 @@ class Sandbox(unittest.TestCase):
             rep.LANE_LOCKS.update({"new": os.path.join(self.tmp, "lock"), "backlog": os.path.join(self.tmp, "lock-backlog")})
         enf.STATE_FILE = os.path.join(self.tmp, "enforce-state.json")
         enf.PAUSE = os.path.join(self.tmp, "PAUSE")
+        self._want = enf.WANT
+        enf.WANT = os.path.join(self.tmp, "want-lock")      # never the live ~/subtitle-sweep/want-lock
 
     def tearDown(self):
+        enf.WANT = self._want
         if self._old:
             rep.LANE_LOCKS.clear(); rep.LANE_LOCKS.update(self._old[0])
         enf.STATE_FILE, enf.PAUSE = self._old[1:] if self._old else (enf.STATE_FILE, enf.PAUSE)
@@ -294,7 +297,7 @@ class ManualToolsTakeEveryLane(Sandbox):
 class CommandLine(unittest.TestCase):
     def run_main(self, *argv):
         seen, old_tick, old_argv = [], enf.tick, enf.sys.argv
-        enf.tick = lambda dry, look_back_h=0, lane="all": seen.append(lane)
+        enf.tick = lambda dry, look_back_h=0, lane="all", loop=False: seen.append(lane)
         enf.sys.argv = ["subtitle-enforce.py", *argv]
         try:
             enf.main()
@@ -312,6 +315,144 @@ class CommandLine(unittest.TestCase):
     def test_unknown_lane_is_rejected(self):
         with self.assertRaises(SystemExit):
             self.run_main("--lane", "sideways")
+
+
+class NewLaneOrder(unittest.TestCase):
+    """New episodes are what people are about to watch; the movie step can run for an hour or more (up to 5 titles at ~25 min).
+    TV goes first so it is never stuck behind movie work."""
+    def test_tv_before_movies(self):
+        order, saved = [], (getattr(enf, "tv_step", None), getattr(enf, "movie_step", None))
+        def never(*a, **k):
+            raise AssertionError("a test must never start the real gate")
+        old_run, enf.subprocess.run = enf.subprocess.run, never
+        self.addCleanup(setattr, enf.subprocess, "run", old_run)
+        enf.tv_step = lambda st, dry: order.append("tv")
+        enf.movie_step = lambda st, dry, look_back_h: order.append("movie") or (2, 7, ["flag"])
+        try:
+            res = enf.new_downloads({"tv": {"enabled": True}}, False, 0, 0)
+        finally:
+            enf.tv_step, enf.movie_step = saved
+        self.assertEqual(order, ["tv", "movie"])
+        self.assertEqual(res, (2, 7, ["flag"]))                # the movie step's numbers still reach the tick's log line
+
+
+class BacklogStatus(Sandbox):
+    """backlog_lane() reports what happened so the loop knows whether to go straight on or wait."""
+    def setUp(self):
+        super().setUp()
+        self._saved = (enf.io_pressure, enf._load, enf.sweep, enf.post_digest, enf.LANE, enf.tv_core, enf.tv_backlog_items,
+                       enf.watch_shows, enf.order_tv_backlog)
+        enf.io_pressure = lambda: {"avg10": 5.0, "avg60": 5.0, "avg300": 5.0}
+        enf.sweep = lambda *a, **k: None
+        enf.post_digest = lambda *a, **k: None
+        enf.tv_backlog_items, enf.watch_shows, enf.order_tv_backlog = (lambda: []), (lambda: []), (lambda *a: [])
+        enf.LANE = "backlog"
+        self.st = {"since_ts": 1, "handled": [], "replaced": 0, "attempts": {}, "spot": [], "backlog": {"enabled": True}}
+
+    def tearDown(self):
+        (enf.io_pressure, enf._load, enf.sweep, enf.post_digest, enf.LANE, enf.tv_core, enf.tv_backlog_items,
+         enf.watch_shows, enf.order_tv_backlog) = self._saved
+        super().tearDown()
+
+    def run_lane(self):
+        return enf.backlog_lane(self.st, False, __import__("time").time())
+
+    def test_worked_when_episodes_were_measured(self):
+        enf._load = lambda *a: type("TV", (), {"rep": None})()
+        enf.tv_core = lambda *a, **k: (3, 1)
+        self.assertEqual(self.run_lane(), "worked")
+
+    def test_idle_when_nothing_was_measured(self):
+        enf._load = lambda *a: type("TV", (), {"rep": None})()
+        enf.tv_core = lambda *a, **k: (0, 0)
+        self.assertEqual(self.run_lane(), "idle")
+
+    def test_a_failing_pass_counts_as_idle_so_the_loop_does_not_spin(self):
+        enf._load = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
+        self.assertEqual(self.run_lane(), "idle")
+
+    def test_busy_disk_is_reported_as_yield(self):
+        enf.io_pressure = lambda: {"avg10": 90.0, "avg60": enf.IO_YIELD_AVG60 + 5, "avg300": 50.0}
+        self.assertEqual(self.run_lane(), "yield")
+
+    def test_disabled_lane_is_off(self):
+        self.st["backlog"]["enabled"] = False
+        self.assertEqual(self.run_lane(), "off")
+
+
+class BacklogLoop(Sandbox):
+    """The backlog lane used to do one pass per 15-minute cron fire and then sit idle until the next one (~25% of the time).
+    The loop starts the next pass straight away while there is work, and waits only when there is none or the disk is busy."""
+    def setUp(self):
+        super().setUp()
+        self.clock = [0.0]; self.sleeps = []; self.statuses = []; self.passes = 0
+
+    def fake_pass(self, advance=300):
+        def run():
+            self.passes += 1
+            self.clock[0] += advance
+            return self.statuses.pop(0) if self.statuses else "worked"
+        return run
+
+    def go(self, max_s=3600, advance=300):
+        return enf.backlog_loop(self.fake_pass(advance), sleep=lambda n: (self.sleeps.append(n), self.clock.__setitem__(0, self.clock[0] + n))[0],
+                                now=lambda: self.clock[0], max_s=max_s)
+
+    def test_passes_run_back_to_back_while_there_is_work(self):
+        self.statuses = ["worked"] * 5
+        self.go(max_s=1500)                                    # 5 passes of 300 s fill the 1500 s allowance
+        self.assertEqual(self.passes, 5)
+        self.assertEqual(self.sleeps, [])                      # no idle gap between passes
+
+    def test_it_waits_after_yield_idle_or_skipped_not_after_work(self):
+        self.statuses = ["worked", "yield", "idle", "skipped", "worked"]
+        self.go(max_s=100000)
+        self.assertEqual(len(self.sleeps), 3)
+        self.assertTrue(all(n >= 30 for n in self.sleeps))     # a real pause, never a hot spin
+
+    def test_stops_when_the_time_allowance_is_used_so_cron_can_relaunch(self):
+        self.go(max_s=1000)
+        self.assertEqual(self.passes, 4)                       # 0, 300, 600, 900 started; 1200 > 1000 stops it
+
+    def test_stops_on_pause_before_starting_another_pass(self):
+        open(enf.PAUSE, "w").write("spot-check was bad")
+        self.go()
+        self.assertEqual(self.passes, 0)
+
+    def test_steps_aside_when_a_manual_tool_is_waiting(self):
+        open(enf.WANT, "w").write("")
+        self.go()
+        self.assertEqual(self.passes, 0)                       # lets go of the lock so --spot can take it
+
+
+class ManualToolHandoff(Sandbox):
+    def test_spot_announces_it_is_waiting_and_cleans_up(self):
+        busy = rep.acquire("backlog")
+        seen = []
+        old = enf.time.sleep
+        def fake_sleep(n):
+            seen.append(os.path.exists(enf.WANT)); busy.release()
+        enf.time.sleep = fake_sleep
+        try:
+            enf.spot("Nothing Matches This", "good")
+        except SystemExit:
+            pass
+        finally:
+            enf.time.sleep = old
+        self.assertEqual(seen, [True])                         # the loop could see the request while --spot waited
+        self.assertFalse(os.path.exists(enf.WANT))             # and it is gone afterwards
+
+
+class LoopFlag(unittest.TestCase):
+    def test_loop_flag_reaches_tick(self):
+        seen, old_tick, old_argv = [], enf.tick, enf.sys.argv
+        enf.tick = lambda dry, look_back_h=0, lane="all", loop=False: seen.append((lane, loop))
+        try:
+            for argv in ([], ["--lane", "backlog"], ["--lane", "backlog", "--loop"]):
+                enf.sys.argv = ["subtitle-enforce.py", *argv]; enf.main()
+        finally:
+            enf.tick, enf.sys.argv = old_tick, old_argv
+        self.assertEqual(seen, [("all", False), ("backlog", False), ("backlog", True)])   # off unless asked for
 
 
 if __name__ == "__main__":

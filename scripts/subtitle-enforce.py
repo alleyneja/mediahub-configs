@@ -10,7 +10,7 @@ One tick (cron every 15 minutes, once approved for go-live):
 Never replaced, only reported as "needs review": coverage-only FAILs, a first audio stream that is not English or is a
 commentary track. UNVERIFIABLE is ignored. Spanish files are never touched.
 TV (off until Jay runs --enable-tv; docs/subtitle-tv-mode.md): after the movie step, new English episode downloads are measured with
-rule tv-v1.1 and FAILs are replaced through subtitle-replace-tv.py. Caps per tick: 6 measured, 2 replaced, 12 replaced per day, 25 minutes.
+rule tv-v1.1 and FAILs are replaced through subtitle-replace-tv.py. Caps per tick: 20 measured, 6 replaced, 60 replaced per day, 25 minutes (were 6 / 2 / 12 until 2026-12-09).
 A show that is being watched stays queued. A coverage-only FAIL or a file with no English audio is reported, not replaced.
 
   subtitle-enforce.py               one tick
@@ -41,7 +41,7 @@ SPOT_EVERY = 5        # one in five replacements is marked for Jay to eyeball (t
 MAX_ATTEMPTS = 2      # a title that raises errors twice is dropped and reported
 KEEP_HANDLED = 3000
 GATE_MINUTES = 20
-TV_CAP_MEASURE, TV_CAP_REPLACE, TV_DAILY_REPLACE, TV_BUDGET_S = 6, 2, 12, 25 * 60
+TV_CAP_MEASURE, TV_CAP_REPLACE, TV_DAILY_REPLACE, TV_BUDGET_S = 20, 6, 60, 25 * 60   # 2026-12-09: was 6 / 2 / 12 / 25 min. New-content inflow is ~54 episodes/day (lumpy: 457 one day) and ~25-40% need a fix, so 12/day fell behind. Revert = 6, 2, 12.
 # Backlog lane (old library content), off until --enable-backlog. Per tick, after new downloads: 5 min of TV, 5 min of movies, at most
 # 2 replacements per pass, 40 replacements per day (TV and movies together), one Discord digest a day instead of a post per replacement.
 BL_TV_SECONDS, BL_MOVIE_MINUTES, BL_PASS_REPLACE, BL_DAILY_REPLACE = 10 * 60, 5, 3, 10_000  # daily cap lifted by Jay 2026-11-21 (was 40). 2026-12-09 TRIAL: TV pass 5 -> 10 min, per-pass replacements 2 -> 3 (were 5 min / 2): the lane only got ~17-56 of 96 slots a day and ~10 min per replacement, so 5 min mostly bought one fix. To revert set back to 5 * 60 and 2.
@@ -521,6 +521,29 @@ def post_digest(st, force=False):
     say("\n".join(lines), False)
 
 
+LOOP_MAX_S = 45 * 60    # one --loop run lasts at most this long, then exits so the next cron fire starts it fresh (new code, rotated logs)
+LOOP_IDLE_S = 120       # wait this long after a pass that did no work (busy disk, nothing left, error) before looking again
+WANT = os.path.join(ROOT, "want-lock")   # a waiting manual tool (--spot) creates this; the loop lets go of its lock between passes
+
+
+def backlog_loop(run_pass, sleep=time.sleep, now=time.time, max_s=LOOP_MAX_S):
+    """Run backlog passes back to back. Before the cron-only version the lane did one pass per 15-minute fire and then sat idle
+    until the next one (about a quarter of the time). Stops on PAUSE, when a manual tool is waiting, or after max_s."""
+    t0, passes = now(), 0
+    while True:
+        if os.path.exists(PAUSE):
+            log("backlog loop: PAUSE present; stopping"); break
+        if os.path.exists(WANT):
+            log("backlog loop: a manual tool is waiting for the lock; stepping aside"); break
+        if now() - t0 >= max_s:
+            break
+        status = run_pass()
+        passes += 1
+        if status != "worked":
+            sleep(LOOP_IDLE_S)
+    return passes
+
+
 IO_YIELD_AVG60 = 60.0   # % of the last minute that tasks stalled on disk (PSI "some"); i7 read ~40 during the Sopranos wave. A first guess: tune from the log line each pass prints.
 
 
@@ -554,21 +577,22 @@ def backlog_lane(st, dry, t_tick):
     global DIGEST
     bl = st.get("backlog")
     if dry or not bl or not bl.get("enabled") or os.path.exists(PAUSE):
-        return
+        return "off"
     if time.time() - t_tick > BL_MAX_TICK_ELAPSED:
-        return log("backlog: this tick already ran long; skipped")
+        log("backlog: this tick already ran long; skipped"); return "skipped"
     psi = io_pressure()
     if psi:
         log(f"backlog: disk stall avg10 {psi['avg10']:.0f}% avg60 {psi['avg60']:.0f}% (yields above {IO_YIELD_AVG60:.0f}%)")
     if backlog_should_yield(psi):
-        return log("backlog: the disk is busy; yielding this pass")
+        log("backlog: the disk is busy; yielding this pass"); return "yield"
     tvb = st.setdefault("backlog_tv", new_tv_state(0))
     today = datetime.date.today().isoformat()
     if tvb.get("day") != today:
         tvb["day"], tvb["day_count"] = today, 0
     if tvb["day_count"] >= BL_DAILY_REPLACE:
-        log("backlog: daily replacement cap reached"); post_digest(st); return
+        log("backlog: daily replacement cap reached"); post_digest(st); return "capped"
     DIGEST = []
+    worked = False                     # did this pass measure or replace anything? The loop starts the next pass at once only if so
     old_budget = r.NORMAL_BUDGET_S
     r.NORMAL_BUDGET_S = BL_HUNT_S
     try:
@@ -581,6 +605,7 @@ def backlog_lane(st, dry, t_tick):
             log(f"backlog: {len(ordered)} TV episodes still to look at")
             m1, _ = tv_core(st, "backlog_tv", tvb, tv, work, False, 40, BL_PASS_REPLACE, BL_DAILY_REPLACE, BL_TV_SECONDS)
             bl["measured_tv"] = bl.get("measured_tv", 0) + m1
+            worked = worked or m1 > 0
         except Exception as e:
             log(f"backlog: TV pass failed ({type(e).__name__}: {str(e)[:100]}); continuing")
         left = BL_DAILY_REPLACE - tvb["day_count"]
@@ -593,6 +618,7 @@ def backlog_lane(st, dry, t_tick):
             except Exception as e:
                 tally = None; log(f"backlog: movie pass failed ({type(e).__name__}: {str(e)[:100]}); continuing")
             tvb["day_count"] += st["replaced"] - before
+            worked = worked or bool(tally and any(tally.values()))
             if tally:
                 bl["measured_movies"] = bl.get("measured_movies", 0) + sum(v for k, v in tally.items() if k in ("PASS", "UNVERIFIABLE", "needs review", "replaced", "unresolved"))
     finally:
@@ -600,6 +626,7 @@ def backlog_lane(st, dry, t_tick):
         got, DIGEST = DIGEST, None
     bl["digest"] = bl.get("digest", []) + got
     post_digest(st)
+    return "worked" if worked else "idle"
 
 
 def backlog_dry_run():
@@ -674,8 +701,8 @@ def order_candidates(movies, watch, done):
     return first + [m for m in todo if m["rid"] not in taken]
 
 
-def new_downloads(st, dry, look_back_h, t_tick):
-    """The new-downloads lane: gate (movies), movie replacements, then new TV episodes. Returns (done, rows considered, tv_flags)."""
+def movie_step(st, dry, look_back_h):
+    """Gate (movies) and movie replacements. Returns (done, rows considered, tv_flags)."""
     if not dry:
         try:
             subprocess.run([sys.executable, os.path.join(HERE, "subtitle-gate.py"), "--no-discord", "--max-minutes", str(GATE_MINUTES)]
@@ -729,11 +756,17 @@ def new_downloads(st, dry, look_back_h, t_tick):
         if res in ("done", "noop"):
             mark(st, row)
         save_state(st)
-    tv_step(st, dry)
     return done, len(work), tv_flags
 
 
-def tick(dry, look_back_h=0, lane="all"):
+def new_downloads(st, dry, look_back_h, t_tick):
+    """The new-downloads lane. New TV episodes go FIRST: the movie step can run an hour or more (up to CAP titles at ~25 min each),
+    and a new episode is what someone is about to watch, so it must never wait behind movie work."""
+    tv_step(st, dry)
+    return movie_step(st, dry, look_back_h)
+
+
+def tick(dry, look_back_h=0, lane="all", loop=False):
     """One run of a lane. "all" is the original single tick (new downloads, then the backlog), "new" and "backlog" are the two
     independent lanes: each holds only its own lock, so a long job in one never stops the other."""
     global LANE
@@ -758,7 +791,17 @@ def tick(dry, look_back_h=0, lane="all"):
         if "new" in lanes:
             done, considered, tv_flags = new_downloads(st, dry, look_back_h, t_tick)
         if "backlog" in lanes:
-            backlog_lane(st, dry, t_tick)
+            if loop and lane == "backlog" and not dry:
+                box = {"st": st}
+                def one_pass():
+                    box["st"] = load_state() or box["st"]      # fresh each pass: the new lane saves its own sections meanwhile
+                    res = backlog_lane(box["st"], dry, time.time())
+                    save_state(box["st"])
+                    return res
+                backlog_loop(one_pass)
+                st = box["st"]                                  # so the final save below keeps the loop's progress, not a stale copy
+            else:
+                backlog_lane(st, dry, t_tick)
         if tv_flags and not (st.get("tv") or {}).get("enabled"):
             say(f"**Subtitle gate (TV, report-only):** {len(tv_flags)} new episode subs flagged; nothing was changed.\n" + "\n".join(tv_flags[:10]), dry)
         if not dry:
@@ -894,13 +937,18 @@ def spot(title, verdict):
     # A running tick loads the state at its start and saves it at its end, so a verdict written meanwhile is overwritten.
     # Wait for the shared lock, then read and write the state while holding it.
     waited = False
-    while True:
-        lk = r.acquire("new", "backlog")
-        if lk is not None:
-            break
-        if not waited:
-            print("a subtitle run is in progress; waiting for it to finish so the verdict is not overwritten..."); waited = True
-        time.sleep(10)
+    try:
+        while True:
+            lk = r.acquire("new", "backlog")
+            if lk is not None:
+                break
+            if not waited:
+                print("a subtitle run is in progress; waiting for it to finish so the verdict is not overwritten..."); waited = True
+                os.makedirs(ROOT, exist_ok=True); open(WANT, "w").close()      # ask a running backlog --loop to step aside between passes
+            time.sleep(10)
+    finally:
+        if waited and os.path.exists(WANT):
+            os.remove(WANT)
     st = load_state()
     if not st:
         sys.exit("no enforce state yet")
@@ -922,6 +970,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true"); ap.add_argument("--look-back-hours", type=float, default=0, help="with --dry-run only: pretend go-live was this long ago")
     ap.add_argument("--lane", choices=("all", "new", "backlog"), default="all",
                     help="which lane this run is: all = the original single tick (default); new = new downloads only; backlog = old library only. Each lane has its own lock, so the two can run at the same time")
+    ap.add_argument("--loop", action="store_true",
+                    help="with --lane backlog: keep starting the next pass straight away for up to 45 minutes instead of one pass per run (cron relaunches it)")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--spot", nargs=2, metavar=("TITLE", "VERDICT")); ap.add_argument("--resume", action="store_true"); ap.add_argument("--enable-tv", action="store_true"); ap.add_argument("--enable-backlog", action="store_true"); ap.add_argument("--disable-backlog", action="store_true"); ap.add_argument("--backlog-dry-run", action="store_true"); ap.add_argument("--digest-now", action="store_true"); ap.add_argument("--disable-tv", action="store_true"); ap.add_argument("--tv-dry-run", type=float, metavar="HOURS"); ap.add_argument("--sweep", type=int, metavar="N", help="measure the next N library movies (watch list first) and fix the FAILs"); ap.add_argument("--sweep-minutes", type=int, default=300); ap.add_argument("--test-title", metavar="TITLE", help="run one movie through the real replace-and-report path now"); ap.add_argument("--test-post", action="store_true", help="send one clearly-labelled TEST message to Discord")
     a = ap.parse_args()
@@ -952,7 +1002,7 @@ def main():
         if os.path.exists(PAUSE):
             os.remove(PAUSE); return print("PAUSE removed")
         return print("was not paused")
-    tick(a.dry_run, a.look_back_hours, a.lane)
+    tick(a.dry_run, a.look_back_hours, a.lane, a.loop)
 
 
 if __name__ == "__main__":
