@@ -431,10 +431,8 @@ def main():
     g.add_argument("--plan", nargs="+"); g.add_argument("--run", nargs="+"); g.add_argument("--restore")
     a = ap.parse_args()
     os.makedirs(rep.ROOT, exist_ok=True)
-    lk = open(rep.LOCK, "w")
-    try:
-        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lk = rep.acquire(*rep.LANE_LOCKS)       # a manual run needs the whole tree: every lane
+    if lk is None:
         sys.exit("another subtitle-replace run holds the lock")
     rep.recover()
     if a.restore:

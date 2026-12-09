@@ -24,6 +24,39 @@ ROOT = os.path.expanduser("~/subtitle-sweep")
 LEDGER, LOCK = os.path.join(ROOT, "ledger.jsonl"), os.path.join(ROOT, "lock")
 SKIP_FILE = os.path.join(ROOT, "skip-titles.txt")      # one show or movie per line; "#" starts a comment. Lives outside the repo.
 
+# One lock per lane. "new" is the original lock file, so anything that only knows LOCK still excludes the new-downloads lane.
+# Anything that must have the whole subtitle tree to itself (manual runs, --spot, dry runs) takes every lane: acquire("new", "backlog").
+LANE_LOCKS = {"new": LOCK, "backlog": LOCK + "-backlog"}
+
+
+class Held:
+    """Locks taken together by acquire(); release() gives them all back."""
+    def __init__(self, files):
+        self.files = files
+
+    def release(self):
+        for f in self.files:
+            f.close()          # closing drops the flock
+        self.files = []
+
+
+def acquire(*lanes):
+    """Take the lock of every named lane without waiting. Returns Held, or None if any lane is busy
+    (and then holds nothing, so a failed attempt never blocks a lane)."""
+    got = []
+    for lane in lanes:
+        path = LANE_LOCKS[lane]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        f = open(path, "w")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            Held(got).release()
+            return None
+        got.append(f)
+    return Held(got)
+
 
 def _skip_key(s):
     s = (s or "").strip().lower()
@@ -624,6 +657,23 @@ def recover():
         ledger({"title": t, "event": "recovered", "action": action, "from": dirs[-1]})
 
 
+def recover_if_idle(held_lanes):
+    """recover() for a caller that already holds `held_lanes`. recover() assumes nothing is in flight, and with two lanes the
+    other lane's title in progress looks exactly like a dead run (it would put the ORIGINAL subtitle back over work in
+    progress). So it runs only if every other lane's lock can be taken too, and gives those back straight away.
+    Returns True if recovery ran. A skipped recovery is harmless: a dead run's title stays dangling until a quiet moment."""
+    others = [l for l in LANE_LOCKS if l not in held_lanes]
+    extra = acquire(*others) if others else Held([])
+    if extra is None:
+        log("recover: another lane is working; leaving any dangling title for a quiet moment")
+        return False
+    try:
+        recover()
+    finally:
+        extra.release()
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group(required=True)
@@ -638,10 +688,8 @@ def main():
     if ALLOW_MOVIE_STREAMS:
         log("NOTE: movie streams will not stop this run (--allow-movie-streams, Jay's call)")
     os.makedirs(ROOT, exist_ok=True)
-    lk = open(LOCK, "w")
-    try:
-        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lk = acquire(*LANE_LOCKS)               # a manual run needs the whole tree: every lane
+    if lk is None:
         sys.exit("another subtitle-replace run holds the lock")
     recover()
     if a.phase0:

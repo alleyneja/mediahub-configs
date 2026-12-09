@@ -144,13 +144,36 @@ def load_state():
     return None
 
 
+# Which lane this process is: "all" (the original single tick, cron today), "new" (new downloads) or "backlog".
+# Two lanes read-modify-write the same json file, so a lane saves ONLY its own sections and merges the rest from disk.
+LANE = "all"
+BACKLOG_KEYS = ("backlog", "backlog_tv")   # owned by the backlog lane; everything else is owned by the new-downloads lane
+UNION_KEYS = ("spot",)                     # lists both lanes append to (the backlog digest adds movie titles): merged, never overwritten
+
+
 def save_state(st):
     st["handled"] = st["handled"][-KEEP_HANDLED:]
     if st.get("tv"):
         st["tv"]["handled"] = st["tv"]["handled"][-KEEP_HANDLED:]
-    tmp = STATE_FILE + ".tmp"
-    json.dump(st, open(tmp, "w"), indent=1)
-    os.replace(tmp, STATE_FILE)
+    out = st
+    lk = open(STATE_FILE + ".lock", "w")
+    try:
+        fcntl.flock(lk, fcntl.LOCK_EX)       # held for the few milliseconds of a read-merge-write, never across real work
+        if LANE != "all" and os.path.exists(STATE_FILE):
+            disk = json.load(open(STATE_FILE))
+            mine = [k for k in st if (k in BACKLOG_KEYS) == (LANE == "backlog") and k not in UNION_KEYS]
+            out = dict(disk)
+            for k in mine:
+                out[k] = st[k]
+            for k in UNION_KEYS:
+                merged = list(disk.get(k, []))
+                merged += [x for x in st.get(k, []) if x not in merged]
+                out[k] = merged
+        tmp = STATE_FILE + ".tmp"
+        json.dump(out, open(tmp, "w"), indent=1)
+        os.replace(tmp, STATE_FILE)
+    finally:
+        lk.close()
 
 
 def mark(st, row):
@@ -498,6 +521,34 @@ def post_digest(st, force=False):
     say("\n".join(lines), False)
 
 
+IO_YIELD_AVG60 = 60.0   # % of the last minute that tasks stalled on disk (PSI "some"); i7 read ~40 during the Sopranos wave. A first guess: tune from the log line each pass prints.
+
+
+def parse_io_pressure(text):
+    """/proc/pressure/io -> {"avg10", "avg60", "avg300"} from the "some" line, or None if it cannot be read."""
+    for line in (text or "").splitlines():
+        if line.startswith("some "):
+            try:
+                kv = dict(x.split("=") for x in line.split()[1:])
+                return {k: float(kv[k]) for k in ("avg10", "avg60", "avg300")}
+            except (KeyError, ValueError):
+                return None
+    return None
+
+
+def backlog_should_yield(psi):
+    """The backlog is the lane that can wait. Yield only on SUSTAINED disk stall (a one-minute average), never on a short burst,
+    and never when the reading is unavailable: a broken probe must not stop the lane."""
+    return bool(psi) and psi["avg60"] > IO_YIELD_AVG60
+
+
+def io_pressure():
+    try:
+        return parse_io_pressure(open("/proc/pressure/io").read())
+    except OSError:
+        return None
+
+
 def backlog_lane(st, dry, t_tick):
     """Old library content, after the new-download work. TV for 5 minutes (watched shows first), then movies for 5 minutes."""
     global DIGEST
@@ -506,6 +557,11 @@ def backlog_lane(st, dry, t_tick):
         return
     if time.time() - t_tick > BL_MAX_TICK_ELAPSED:
         return log("backlog: this tick already ran long; skipped")
+    psi = io_pressure()
+    if psi:
+        log(f"backlog: disk stall avg10 {psi['avg10']:.0f}% avg60 {psi['avg60']:.0f}% (yields above {IO_YIELD_AVG60:.0f}%)")
+    if backlog_should_yield(psi):
+        return log("backlog: the disk is busy; yielding this pass")
     tvb = st.setdefault("backlog_tv", new_tv_state(0))
     today = datetime.date.today().isoformat()
     if tvb.get("day") != today:
@@ -528,7 +584,9 @@ def backlog_lane(st, dry, t_tick):
         except Exception as e:
             log(f"backlog: TV pass failed ({type(e).__name__}: {str(e)[:100]}); continuing")
         left = BL_DAILY_REPLACE - tvb["day_count"]
-        if left > 0 and not os.path.exists(PAUSE):
+        # Split mode: movie progress (replaced / attempts / handled) lives in sections the new-downloads lane owns and saves, so
+        # the backlog lane leaves movies alone (the movie backlog was finished Dec 8 anyway). The original single tick still sweeps.
+        if LANE != "backlog" and left > 0 and not os.path.exists(PAUSE):
             before = st["replaced"]
             try:
                 tally = sweep(12, BL_MOVIE_MINUTES, st=st, max_replace=min(BL_PASS_REPLACE, left))
@@ -549,10 +607,8 @@ def backlog_dry_run():
     print(f"{len(ordered)} TV episodes in the queue. First ten:")
     for x in ordered[:10]:
         print(f"  {x['show']} S{x['season']:02d}E{x['episode']:02d}")
-    lk = open(r.LOCK, "w")
-    try:
-        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lk = r.acquire("new", "backlog")
+    if lk is None:
         return log("another subtitle run holds the lock; not measuring")
     tv = _load("replace_tv", "subtitle-replace-tv.py")
     tvb = new_tv_state(0)
@@ -576,10 +632,8 @@ def enable_tv(on):
 
 
 def tv_dry_run(hours):
-    lk = open(r.LOCK, "w")
-    try:
-        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lk = r.acquire("new", "backlog")
+    if lk is None:
         return log("another subtitle run holds the lock")
     tv_step(load_state() or {}, True, hours)
 
@@ -588,10 +642,8 @@ def test_title(title):
     """Run one title through exactly the code path a tick uses, on Jay's say-so (for the first end-to-end check)."""
     if os.path.exists(PAUSE):
         sys.exit("PAUSED; resume first")
-    lk = open(r.LOCK, "w")
-    try:
-        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lk = r.acquire("new", "backlog")
+    if lk is None:
         sys.exit("another subtitle run holds the lock")
     st = load_state() or {"since_ts": time.time(), "handled": [], "replaced": 0, "attempts": {}, "spot": []}
     m = r.find_movie(title)
@@ -622,23 +674,8 @@ def order_candidates(movies, watch, done):
     return first + [m for m in todo if m["rid"] not in taken]
 
 
-def tick(dry, look_back_h=0):
-    os.makedirs(ROOT, exist_ok=True)
-    t_tick = time.time()
-    if os.path.exists(PAUSE):
-        return log("PAUSED (" + (open(PAUSE).read().strip()[:120] or "no reason given") + "); nothing done")
-    lk = open(r.LOCK, "w")
-    try:
-        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return log("another subtitle run holds the lock; skipping this tick")
-    r.recover()
-    st = load_state()
-    if st is None:
-        st = {"since_ts": time.time(), "handled": [], "replaced": 0, "attempts": {}, "spot": []}
-        if not dry:
-            save_state(st)
-        log("first tick: only gate results from now on are acted on")
+def new_downloads(st, dry, look_back_h, t_tick):
+    """The new-downloads lane: gate (movies), movie replacements, then new TV episodes. Returns (done, rows considered, tv_flags)."""
     if not dry:
         try:
             subprocess.run([sys.executable, os.path.join(HERE, "subtitle-gate.py"), "--no-discord", "--max-minutes", str(GATE_MINUTES)]
@@ -693,12 +730,42 @@ def tick(dry, look_back_h=0):
             mark(st, row)
         save_state(st)
     tv_step(st, dry)
-    backlog_lane(st, dry, t_tick)
-    if tv_flags and not (st.get("tv") or {}).get("enabled"):
-        say(f"**Subtitle gate (TV, report-only):** {len(tv_flags)} new episode subs flagged; nothing was changed.\n" + "\n".join(tv_flags[:10]), dry)
-    if not dry:
-        save_state(st)
-    log(f"tick done: {done} handled, {len(work)} rows considered")
+    return done, len(work), tv_flags
+
+
+def tick(dry, look_back_h=0, lane="all"):
+    """One run of a lane. "all" is the original single tick (new downloads, then the backlog), "new" and "backlog" are the two
+    independent lanes: each holds only its own lock, so a long job in one never stops the other."""
+    global LANE
+    os.makedirs(ROOT, exist_ok=True)
+    t_tick = time.time()
+    if os.path.exists(PAUSE):
+        return log("PAUSED (" + (open(PAUSE).read().strip()[:120] or "no reason given") + "); nothing done")
+    lanes = {"all": ("new", "backlog"), "new": ("new",), "backlog": ("backlog",)}[lane]
+    held = r.acquire(*lanes)
+    if held is None:
+        return log(f"another subtitle run holds the {lane} lock; skipping this tick")
+    LANE = lane
+    try:
+        r.recover_if_idle(lanes)
+        st = load_state()
+        if st is None:
+            st = {"since_ts": time.time(), "handled": [], "replaced": 0, "attempts": {}, "spot": []}
+            if not dry:
+                save_state(st)
+            log("first tick: only gate results from now on are acted on")
+        done, considered, tv_flags = 0, 0, []
+        if "new" in lanes:
+            done, considered, tv_flags = new_downloads(st, dry, look_back_h, t_tick)
+        if "backlog" in lanes:
+            backlog_lane(st, dry, t_tick)
+        if tv_flags and not (st.get("tv") or {}).get("enabled"):
+            say(f"**Subtitle gate (TV, report-only):** {len(tv_flags)} new episode subs flagged; nothing was changed.\n" + "\n".join(tv_flags[:10]), dry)
+        if not dry:
+            save_state(st)
+        log(f"tick done ({lane}): {done} handled, {considered} rows considered")
+    finally:
+        held.release()
 
 
 WATCH_CMD = ('T=$(sudo -n grep -o "PlexOnlineToken=\\"[^\\"]*\\"" "/srv/docker/plex/Library/Application Support/Plex Media Server/'
@@ -740,10 +807,8 @@ def sweep(n, max_minutes, st=None, max_replace=None):
     if os.path.exists(PAUSE):
         return log("PAUSED; nothing done")
     if st is None:
-        lk = open(r.LOCK, "w")
-        try:
-            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        lk = r.acquire("new", "backlog")
+        if lk is None:
             return log("another subtitle run holds the lock")
         r.recover()
         st = load_state() or {"since_ts": time.time(), "handled": [], "replaced": 0, "attempts": {}, "spot": []}
@@ -828,15 +893,14 @@ def spot(title, verdict):
         sys.exit("verdict must be good or bad")
     # A running tick loads the state at its start and saves it at its end, so a verdict written meanwhile is overwritten.
     # Wait for the shared lock, then read and write the state while holding it.
-    lk = open(r.LOCK, "w")
     waited = False
     while True:
-        try:
-            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB); break
-        except OSError:
-            if not waited:
-                print("a subtitle run is in progress; waiting for it to finish so the verdict is not overwritten..."); waited = True
-            time.sleep(10)
+        lk = r.acquire("new", "backlog")
+        if lk is not None:
+            break
+        if not waited:
+            print("a subtitle run is in progress; waiting for it to finish so the verdict is not overwritten..."); waited = True
+        time.sleep(10)
     st = load_state()
     if not st:
         sys.exit("no enforce state yet")
@@ -856,6 +920,8 @@ def spot(title, verdict):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true"); ap.add_argument("--look-back-hours", type=float, default=0, help="with --dry-run only: pretend go-live was this long ago")
+    ap.add_argument("--lane", choices=("all", "new", "backlog"), default="all",
+                    help="which lane this run is: all = the original single tick (default); new = new downloads only; backlog = old library only. Each lane has its own lock, so the two can run at the same time")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--spot", nargs=2, metavar=("TITLE", "VERDICT")); ap.add_argument("--resume", action="store_true"); ap.add_argument("--enable-tv", action="store_true"); ap.add_argument("--enable-backlog", action="store_true"); ap.add_argument("--disable-backlog", action="store_true"); ap.add_argument("--backlog-dry-run", action="store_true"); ap.add_argument("--digest-now", action="store_true"); ap.add_argument("--disable-tv", action="store_true"); ap.add_argument("--tv-dry-run", type=float, metavar="HOURS"); ap.add_argument("--sweep", type=int, metavar="N", help="measure the next N library movies (watch list first) and fix the FAILs"); ap.add_argument("--sweep-minutes", type=int, default=300); ap.add_argument("--test-title", metavar="TITLE", help="run one movie through the real replace-and-report path now"); ap.add_argument("--test-post", action="store_true", help="send one clearly-labelled TEST message to Discord")
     a = ap.parse_args()
@@ -886,7 +952,7 @@ def main():
         if os.path.exists(PAUSE):
             os.remove(PAUSE); return print("PAUSE removed")
         return print("was not paused")
-    tick(a.dry_run, a.look_back_hours)
+    tick(a.dry_run, a.look_back_hours, a.lane)
 
 
 if __name__ == "__main__":
