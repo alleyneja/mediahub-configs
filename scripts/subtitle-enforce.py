@@ -44,7 +44,7 @@ GATE_MINUTES = 20
 TV_CAP_MEASURE, TV_CAP_REPLACE, TV_DAILY_REPLACE, TV_BUDGET_S = 6, 2, 12, 25 * 60
 # Backlog lane (old library content), off until --enable-backlog. Per tick, after new downloads: 5 min of TV, 5 min of movies, at most
 # 2 replacements per pass, 40 replacements per day (TV and movies together), one Discord digest a day instead of a post per replacement.
-BL_TV_SECONDS, BL_MOVIE_MINUTES, BL_PASS_REPLACE, BL_DAILY_REPLACE = 5 * 60, 5, 2, 10_000  # daily cap lifted by Jay 2026-11-21 (was 40); the per-pass cap of 2 still applies
+BL_TV_SECONDS, BL_MOVIE_MINUTES, BL_PASS_REPLACE, BL_DAILY_REPLACE = 10 * 60, 5, 3, 10_000  # daily cap lifted by Jay 2026-11-21 (was 40). 2026-12-09 TRIAL: TV pass 5 -> 10 min, per-pass replacements 2 -> 3 (were 5 min / 2): the lane only got ~17-56 of 96 slots a day and ~10 min per replacement, so 5 min mostly bought one fix. To revert set back to 5 * 60 and 2.
 BL_MAX_TICK_ELAPSED, BL_DIGEST_HOUR, BL_SPOT_N = 8 * 60, 8, 5
 BL_HUNT_S = 12 * 60   # backlog titles get 12 min of regular candidates (new downloads keep 20), so one stubborn title cannot hold the lane for an hour
 
