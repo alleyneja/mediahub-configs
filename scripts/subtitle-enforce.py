@@ -21,7 +21,7 @@ A show that is being watched stays queued. A coverage-only FAIL or a file with n
   subtitle-enforce.py --enable-tv / --disable-tv   switch TV on (from the newest download onward) or off
   subtitle-enforce.py --tv-dry-run HOURS           measure TV downloads of the last HOURS and say what a tick would do; changes nothing
 """
-import argparse, datetime, fcntl, importlib.util, json, os, re, subprocess, sys, time
+import argparse, datetime, fcntl, hashlib, importlib.util, json, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -238,9 +238,85 @@ def say(msg, quiet):
         gate.discord(msg)
 
 
-def do_replace(st, m, key):
+UNRESOLVED_COOLDOWN_DAYS = 30   # a title whose search failed is not searched again for this long unless its subtitle file changes
+
+
+def content_key(path):
+    """Identity of a subtitle by what is IN it (plus its path), not by its modified time. A failed attempt restores the original
+    byte for byte but changes its mtime; the old key included the mtime, so every failure looked brand new and was retried
+    (Dec 2026: 404 unresolved movie attempts on 175 titles, one title 8 times, ~80 hours)."""
+    try:
+        with open(path, "rb") as fh:
+            return f"{path}|sha1:{hashlib.sha1(fh.read()).hexdigest()}"
+    except OSError:
+        return None
+
+
+def note_unresolved(store, sub_path, now=None):
+    """Remember that the search for a better subtitle for this exact file failed. Also drops entries past the cooldown."""
+    now = time.time() if now is None else now
+    for k in [k for k, ts in store.items() if now - ts >= UNRESOLVED_COOLDOWN_DAYS * 86400]:
+        del store[k]
+    k = content_key(sub_path)
+    if k:
+        store[k] = now
+
+
+def recently_unresolved(store, sub_path, now=None):
+    now = time.time() if now is None else now
+    k = content_key(sub_path)
+    return bool(k) and k in store and now - store[k] < UNRESOLVED_COOLDOWN_DAYS * 86400
+
+
+def seed_unresolved(st, ledger_rows, find, now=None):
+    """One-off: titles that failed BEFORE the memory existed would each get one more ~21-minute try. Seed from the ledger: a movie whose
+    latest enforce outcome is "unresolved" is remembered, with its real failure time so the cooldown counts from then. TV is not seeded
+    (a failed episode try costs ~3 minutes, not ~21). Returns how many were added."""
+    now = time.time() if now is None else now
+    latest = {}
+    for row in sorted((x for x in ledger_rows if x.get("event") == "enforce" and x.get("kind") != "episode"), key=lambda x: x.get("ts", 0)):
+        latest[row["title"]] = row
+    store, n = st.setdefault("unresolved", {}), 0
+    for title, row in latest.items():
+        if row.get("outcome") != "unresolved" or now - row.get("ts", 0) >= UNRESOLVED_COOLDOWN_DAYS * 86400:
+            continue
+        m = find(title)
+        k = m and content_key(m["sub"])
+        if k and k not in store:
+            store[k] = float(row["ts"]); n += 1
+    return n
+
+
+def seed_unresolved_cli():
+    rows = []
+    for l in open(r.LEDGER):
+        try:
+            rows.append(json.loads(l))
+        except ValueError:
+            pass
+    def find(title):
+        try:
+            return r.find_movie(title)
+        except (SystemExit, Exception):
+            return None
+    lk = r.acquire("new", "backlog")
+    if lk is None:
+        return print("a subtitle run is in progress; try again when it ends")
+    try:
+        st = load_state()
+        n = seed_unresolved(st, rows, find)
+        save_state(st)
+        print(f"remembered {n} movies whose last attempt was unresolved")
+    finally:
+        lk.release()
+
+
+def do_replace(st, m, key, retry=False):
     """Replace one movie's sub through the replace tool and report it. Returns "guard" (Plex guard stopped it; stays queued),
     "done" (replaced or unresolved, posted), "noop" (the sub no longer fails; nothing posted) or "error"."""
+    if not retry and recently_unresolved(st.get("unresolved", {}), m["sub"]):
+        log(f"{m['title']}: already tried, nothing passed, and the subtitle has not changed; skipping for now")
+        return "noop"
     started = datetime.datetime.now().isoformat(timespec="seconds")
     try:
         outcome = r.process(m, False, True)
@@ -269,6 +345,7 @@ def do_replace(st, m, key):
             + ("\n:warning: Transcribed from the audio, so names and made-up words may be wrong. The timing passed the check. The original is in the backup." if "whisperai" in how else "")
             + ("\n:eyes: **Spot-check this one** when you can, then `subtitle-enforce.py --spot \"" + m["title"] + "\" good|bad`." if spot else ""), False)
     else:
+        note_unresolved(st.setdefault("unresolved", {}), m["sub"])
         say(f"**Subtitle unresolved:** {m['title']}: no candidate passed the check. Backup: `{backup}`. "
             f"Tier B keeps the old file; a Tier A fragment was removed and can be restored with `--restore`.", False)
     r.ledger({"title": m["title"], "event": "enforce", "outcome": outcome, "how": how})
@@ -297,6 +374,9 @@ def tv_rows(since_id):
 
 def do_replace_tv(tvs, tv, m, key):
     """Replace one episode's sub with the TV tool and report it. Returns "guard", "done", "noop" or "error" (as do_replace)."""
+    if recently_unresolved(tvs.get("unresolved", {}), m["sub"]):
+        log(f"{m['title']}: already tried, nothing passed, and the subtitle has not changed; skipping for now")
+        return "noop"
     started = datetime.datetime.now().isoformat(timespec="seconds")
     try:
         outcome = tv.process(m, False)
@@ -324,6 +404,7 @@ def do_replace_tv(tvs, tv, m, key):
             + ("\n:warning: Transcribed from the audio, so names and made-up words may be wrong. The timing passed the check. The original is in the backup." if "whisperai" in how else "")
             + ("\n:eyes: **Spot-check this one** when you can, then `subtitle-enforce.py --spot \"" + m["title"] + "\" good|bad`." if spot else ""), False)
     else:
+        note_unresolved(tvs.setdefault("unresolved", {}), m["sub"])
         say(f"**Subtitle unresolved (TV):** {m['title']}: no candidate passed the check, so the original is kept. Backup: `{backup}`.", False)
     r.ledger({"title": m["title"], "kind": "episode", "event": "enforce", "outcome": outcome, "how": how})
     return "done"
@@ -677,7 +758,7 @@ def test_title(title):
     ok, note = audio_ok(probe_audio(m["video"]))
     if not ok:
         return say(f"**Subtitle check, needs review:** {m['title']}: {note}. Not replaced.", False)
-    res = do_replace(st, m, f"test|{m['title']}")
+    res = do_replace(st, m, f"test|{m['title']}", retry=True)
     save_state(st)
     log(f"test-title result: {res}")
 
@@ -973,7 +1054,7 @@ def main():
     ap.add_argument("--loop", action="store_true",
                     help="with --lane backlog: keep starting the next pass straight away for up to 45 minutes instead of one pass per run (cron relaunches it)")
     ap.add_argument("--status", action="store_true")
-    ap.add_argument("--spot", nargs=2, metavar=("TITLE", "VERDICT")); ap.add_argument("--resume", action="store_true"); ap.add_argument("--enable-tv", action="store_true"); ap.add_argument("--enable-backlog", action="store_true"); ap.add_argument("--disable-backlog", action="store_true"); ap.add_argument("--backlog-dry-run", action="store_true"); ap.add_argument("--digest-now", action="store_true"); ap.add_argument("--disable-tv", action="store_true"); ap.add_argument("--tv-dry-run", type=float, metavar="HOURS"); ap.add_argument("--sweep", type=int, metavar="N", help="measure the next N library movies (watch list first) and fix the FAILs"); ap.add_argument("--sweep-minutes", type=int, default=300); ap.add_argument("--test-title", metavar="TITLE", help="run one movie through the real replace-and-report path now"); ap.add_argument("--test-post", action="store_true", help="send one clearly-labelled TEST message to Discord")
+    ap.add_argument("--spot", nargs=2, metavar=("TITLE", "VERDICT")); ap.add_argument("--resume", action="store_true"); ap.add_argument("--seed-unresolved", action="store_true", help="one-off: remember movies whose last attempt was unresolved so they are not retried");  ap.add_argument("--enable-tv", action="store_true"); ap.add_argument("--enable-backlog", action="store_true"); ap.add_argument("--disable-backlog", action="store_true"); ap.add_argument("--backlog-dry-run", action="store_true"); ap.add_argument("--digest-now", action="store_true"); ap.add_argument("--disable-tv", action="store_true"); ap.add_argument("--tv-dry-run", type=float, metavar="HOURS"); ap.add_argument("--sweep", type=int, metavar="N", help="measure the next N library movies (watch list first) and fix the FAILs"); ap.add_argument("--sweep-minutes", type=int, default=300); ap.add_argument("--test-title", metavar="TITLE", help="run one movie through the real replace-and-report path now"); ap.add_argument("--test-post", action="store_true", help="send one clearly-labelled TEST message to Discord")
     a = ap.parse_args()
     if a.enable_backlog or a.disable_backlog:
         return enable_backlog(a.enable_backlog)
@@ -994,6 +1075,8 @@ def main():
                      "**Subtitle replaced:** Example Movie\nHow: subsource, shifted +0.88 s\nBackup: `~/subtitle-sweep/backups/DATE/Example Movie`\n"
                      "Undo: `subtitle-replace.py --restore \"Example Movie\"`\n:eyes: **Spot-check this one** when you can.")
         return print("test message sent")
+    if a.seed_unresolved:
+        return seed_unresolved_cli()
     if a.status:
         return status()
     if a.spot:

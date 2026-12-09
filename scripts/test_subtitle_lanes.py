@@ -455,5 +455,121 @@ class LoopFlag(unittest.TestCase):
         self.assertEqual(seen, [("all", False), ("backlog", False), ("backlog", True)])   # off unless asked for
 
 
+class UnresolvedMemory(Sandbox):
+    """A failed attempt puts the ORIGINAL subtitle back, which changes its modified time. The old "already handled" key included
+    that time, so every failed title looked brand new and was retried (one movie 8 times; ~230 repeat attempts, ~80 hours).
+    Now a failure is remembered by the subtitle's CONTENT for UNRESOLVED_COOLDOWN_DAYS."""
+    def setUp(self):
+        super().setUp()
+        self.sub = os.path.join(self.tmp, "Movie (2000).en.srt")
+        open(self.sub, "w").write("1\n00:00:01,000 --> 00:00:02,000\nhello\n")
+        self.posted, self.ledgered, self.processed = [], [], []
+        self._saved = (enf.say, enf.method_of, rep.ledger, getattr(rep, "process", None))
+        enf.say = lambda msg, quiet=False: self.posted.append(msg)          # never post to Discord from a test
+        enf.method_of = lambda title, since: ("test", "/backup")
+        rep.ledger = lambda row: self.ledgered.append(row)                  # never write the live ledger
+        self.outcome = "unresolved"
+        rep.process = lambda m, *a: self.processed.append(m["title"]) or self.outcome
+        self.movie = {"title": "Movie", "sub": self.sub, "video": "/v.mkv"}
+        self.st = {"handled": [], "replaced": 0, "attempts": {}, "spot": []}
+
+    def tearDown(self):
+        enf.say, enf.method_of, rep.ledger = self._saved[:3]
+        if self._saved[3] is not None:
+            rep.process = self._saved[3]
+        super().tearDown()
+
+    def test_key_survives_a_restore_but_not_new_content(self):
+        k1 = enf.content_key(self.sub)
+        os.utime(self.sub, (1, 1))                                          # what restoring the original does
+        self.assertEqual(enf.content_key(self.sub), k1)
+        open(self.sub, "w").write("a different subtitle\n")
+        self.assertNotEqual(enf.content_key(self.sub), k1)
+        self.assertIsNone(enf.content_key(os.path.join(self.tmp, "missing.srt")))
+
+    def test_failed_title_is_not_retried_after_the_original_is_restored(self):
+        self.assertEqual(enf.do_replace(self.st, self.movie, "k"), "done")  # first try runs and ends unresolved
+        self.assertEqual(self.processed, ["Movie"])
+        os.utime(self.sub, (5, 5))                                          # restore changed the modified time
+        self.assertEqual(enf.do_replace(self.st, self.movie, "k2"), "noop") # remembered: skipped, row gets marked handled
+        self.assertEqual(self.processed, ["Movie"])                         # the expensive tool was NOT called again
+
+    def test_a_different_subtitle_gets_a_fresh_try(self):
+        enf.do_replace(self.st, self.movie, "k")
+        open(self.sub, "w").write("Bazarr downloaded something new\n")
+        enf.do_replace(self.st, self.movie, "k2")
+        self.assertEqual(self.processed, ["Movie", "Movie"])
+
+    def test_cooldown_expires(self):
+        enf.do_replace(self.st, self.movie, "k")
+        key = enf.content_key(self.sub)
+        self.st["unresolved"][key] -= (enf.UNRESOLVED_COOLDOWN_DAYS + 1) * 86400
+        enf.do_replace(self.st, self.movie, "k2")
+        self.assertEqual(self.processed, ["Movie", "Movie"])
+
+    def test_a_replaced_title_is_not_remembered_as_failed(self):
+        self.outcome = "replaced"
+        enf.do_replace(self.st, self.movie, "k")
+        self.assertEqual(self.st.get("unresolved", {}), {})
+
+    def test_manual_retry_bypasses_the_memory(self):
+        enf.do_replace(self.st, self.movie, "k")
+        enf.do_replace(self.st, self.movie, "k2", retry=True)              # Jay asked for it by hand
+        self.assertEqual(self.processed, ["Movie", "Movie"])
+
+    def test_old_entries_are_pruned_so_the_state_does_not_grow(self):
+        store = {"gone|sha1:x": 1.0}
+        enf.note_unresolved(store, self.sub, now=1_000_000_000.0 + enf.UNRESOLVED_COOLDOWN_DAYS * 86400 * 2)
+        self.assertNotIn("gone|sha1:x", store)
+        self.assertEqual(len(store), 1)
+
+    def test_tv_episodes_get_the_same_memory(self):
+        tv = type("TV", (), {"process": lambda self_, m, dry: self.processed.append(m["title"]) or "unresolved"})()
+        tvs = {"handled": [], "replaced": 0, "attempts": {}, "spot": [], "day_count": 0}
+        ep = {"title": "Show S01E01", "sub": self.sub}
+        self.assertEqual(enf.do_replace_tv(tvs, tv, ep, "k"), "done")
+        os.utime(self.sub, (9, 9))
+        self.assertEqual(enf.do_replace_tv(tvs, tv, ep, "k2"), "noop")
+        self.assertEqual(self.processed, ["Show S01E01"])
+
+
+class SeedFromHistory(Sandbox):
+    """One-off: titles that already failed before this fix are not in the memory, and each would get one more ~21-minute try.
+    Seed it from the ledger so they do not."""
+    def test_seed_marks_titles_whose_latest_outcome_is_unresolved(self):
+        a = os.path.join(self.tmp, "A (2001).en.srt"); b = os.path.join(self.tmp, "B (2002).en.srt")
+        open(a, "w").write("a"); open(b, "w").write("b")
+        ledger = [
+            {"title": "A", "event": "enforce", "outcome": "unresolved", "ts": 100.0},
+            {"title": "B", "event": "enforce", "outcome": "unresolved", "ts": 100.0},
+            {"title": "B", "event": "enforce", "outcome": "replaced", "ts": 200.0},       # fixed later: must NOT be remembered
+            {"title": "Show S01E01", "kind": "episode", "event": "enforce", "outcome": "unresolved", "ts": 100.0},   # TV is not seeded
+            {"title": "A", "event": "recovered", "ts": 300.0},
+        ]
+        subs = {"A": {"title": "A", "sub": a}, "B": {"title": "B", "sub": b}}
+        st = {}
+        n = enf.seed_unresolved(st, ledger, lambda title: subs.get(title), now=1_000.0)
+        self.assertEqual(n, 1)
+        self.assertEqual(list(st["unresolved"]), [enf.content_key(a)])
+        self.assertEqual(st["unresolved"][enf.content_key(a)], 100.0)           # keeps the real time, so the cooldown counts from then
+
+    def test_seed_skips_titles_it_cannot_find_or_whose_sub_is_gone(self):
+        ledger = [{"title": "Gone", "event": "enforce", "outcome": "unresolved", "ts": 1.0},
+                  {"title": "Nosub", "event": "enforce", "outcome": "unresolved", "ts": 1.0}]
+        subs = {"Nosub": {"title": "Nosub", "sub": os.path.join(self.tmp, "none.srt")}}
+        st = {}
+        self.assertEqual(enf.seed_unresolved(st, ledger, lambda t: subs.get(t), now=2.0), 0)
+
+    def test_seed_flag_exists(self):
+        seen, old, argv = [], enf.seed_unresolved_cli, enf.sys.argv
+        enf.seed_unresolved_cli = lambda: seen.append(1)
+        enf.sys.argv = ["subtitle-enforce.py", "--seed-unresolved"]
+        try:
+            enf.main()
+        finally:
+            enf.seed_unresolved_cli, enf.sys.argv = old, argv
+        self.assertEqual(seen, [1])
+
+
 if __name__ == "__main__":
     unittest.main()
