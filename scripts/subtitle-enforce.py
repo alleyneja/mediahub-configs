@@ -147,8 +147,14 @@ def load_state():
 # Which lane this process is: "all" (the original single tick, cron today), "new" (new downloads) or "backlog".
 # Two lanes read-modify-write the same json file, so a lane saves ONLY its own sections and merges the rest from disk.
 LANE = "all"
+TV_KEYS = ("tv",)                         # owned by the new-download TV lane
 BACKLOG_KEYS = ("backlog", "backlog_tv")   # owned by the backlog lane; everything else is owned by the new-downloads lane
 UNION_KEYS = ("spot",)                     # lists both lanes append to (the backlog digest adds movie titles): merged, never overwritten
+
+
+def lane_of_key(k):
+    """Which lane owns a top-level state key: new-download TV ("tv"), the backlog, or the movie lane ("new") for everything else."""
+    return "tv" if k in TV_KEYS else "backlog" if k in BACKLOG_KEYS else "new"
 
 
 def save_state(st):
@@ -161,7 +167,7 @@ def save_state(st):
         fcntl.flock(lk, fcntl.LOCK_EX)       # held for the few milliseconds of a read-merge-write, never across real work
         if LANE != "all" and os.path.exists(STATE_FILE):
             disk = json.load(open(STATE_FILE))
-            mine = [k for k in st if (k in BACKLOG_KEYS) == (LANE == "backlog") and k not in UNION_KEYS]
+            mine = [k for k in st if lane_of_key(k) == LANE and k not in UNION_KEYS]
             out = dict(disk)
             for k in mine:
                 out[k] = st[k]
@@ -268,22 +274,34 @@ def recently_unresolved(store, sub_path, now=None):
     return bool(k) and k in store and now - store[k] < UNRESOLVED_COOLDOWN_DAYS * 86400
 
 
+def ledger_time(row):
+    """Epoch seconds for a ledger row, or None. The enforce ledger writes ts as local-time TEXT ("2026-11-15T19:30:39"); a number is accepted too."""
+    v = row.get("ts")
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return datetime.datetime.fromisoformat(str(v)).timestamp()
+    except ValueError:
+        return None
+
+
 def seed_unresolved(st, ledger_rows, find, now=None):
     """One-off: titles that failed BEFORE the memory existed would each get one more ~21-minute try. Seed from the ledger: a movie whose
     latest enforce outcome is "unresolved" is remembered, with its real failure time so the cooldown counts from then. TV is not seeded
     (a failed episode try costs ~3 minutes, not ~21). Returns how many were added."""
     now = time.time() if now is None else now
     latest = {}
-    for row in sorted((x for x in ledger_rows if x.get("event") == "enforce" and x.get("kind") != "episode"), key=lambda x: x.get("ts", 0)):
-        latest[row["title"]] = row
+    usable = [(ledger_time(x), x) for x in ledger_rows if x.get("event") == "enforce" and x.get("kind") != "episode"]
+    for t, row in sorted(((t, x) for t, x in usable if t is not None), key=lambda p: p[0]):
+        latest[row["title"]] = (t, row)
     store, n = st.setdefault("unresolved", {}), 0
-    for title, row in latest.items():
-        if row.get("outcome") != "unresolved" or now - row.get("ts", 0) >= UNRESOLVED_COOLDOWN_DAYS * 86400:
+    for title, (t, row) in latest.items():
+        if row.get("outcome") != "unresolved" or now - t >= UNRESOLVED_COOLDOWN_DAYS * 86400:
             continue
         m = find(title)
         k = m and content_key(m["sub"])
         if k and k not in store:
-            store[k] = float(row["ts"]); n += 1
+            store[k] = t; n += 1
     return n
 
 
@@ -293,7 +311,7 @@ def take_every_lane(why):
     waited = False
     try:
         while True:
-            lk = r.acquire("new", "backlog")
+            lk = r.acquire(*r.LANE_LOCKS)
             if lk is not None:
                 return lk
             if not waited:
@@ -731,7 +749,7 @@ def backlog_dry_run():
     print(f"{len(ordered)} TV episodes in the queue. First ten:")
     for x in ordered[:10]:
         print(f"  {x['show']} S{x['season']:02d}E{x['episode']:02d}")
-    lk = r.acquire("new", "backlog")
+    lk = r.acquire(*r.LANE_LOCKS)
     if lk is None:
         return log("another subtitle run holds the lock; not measuring")
     tv = _load("replace_tv", "subtitle-replace-tv.py")
@@ -756,7 +774,7 @@ def enable_tv(on):
 
 
 def tv_dry_run(hours):
-    lk = r.acquire("new", "backlog")
+    lk = r.acquire(*r.LANE_LOCKS)
     if lk is None:
         return log("another subtitle run holds the lock")
     tv_step(load_state() or {}, True, hours)
@@ -766,7 +784,7 @@ def test_title(title):
     """Run one title through exactly the code path a tick uses, on Jay's say-so (for the first end-to-end check)."""
     if os.path.exists(PAUSE):
         sys.exit("PAUSED; resume first")
-    lk = r.acquire("new", "backlog")
+    lk = r.acquire(*r.LANE_LOCKS)
     if lk is None:
         sys.exit("another subtitle run holds the lock")
     st = load_state() or {"since_ts": time.time(), "handled": [], "replaced": 0, "attempts": {}, "spot": []}
@@ -856,22 +874,15 @@ def movie_step(st, dry, look_back_h):
     return done, len(work), tv_flags
 
 
-def new_downloads(st, dry, look_back_h, t_tick):
-    """The new-downloads lane. New TV episodes go FIRST: the movie step can run an hour or more (up to CAP titles at ~25 min each),
-    and a new episode is what someone is about to watch, so it must never wait behind movie work."""
-    tv_step(st, dry)
-    return movie_step(st, dry, look_back_h)
-
-
 def tick(dry, look_back_h=0, lane="all", loop=False):
-    """One run of a lane. "all" is the original single tick (new downloads, then the backlog), "new" and "backlog" are the two
-    independent lanes: each holds only its own lock, so a long job in one never stops the other."""
+    """One run of a lane. "all" is the original single tick (new TV, new movies, then the backlog); "tv", "new" (movies) and "backlog"
+    are independent lanes: each holds only its own lock, so a long job in one never stops the others."""
     global LANE
     os.makedirs(ROOT, exist_ok=True)
     t_tick = time.time()
     if os.path.exists(PAUSE):
         return log("PAUSED (" + (open(PAUSE).read().strip()[:120] or "no reason given") + "); nothing done")
-    lanes = {"all": ("new", "backlog"), "new": ("new",), "backlog": ("backlog",)}[lane]
+    lanes = {"all": ("tv", "new", "backlog"), "tv": ("tv",), "new": ("new",), "backlog": ("backlog",)}[lane]
     held = r.acquire(*lanes)
     if held is None:
         return log(f"another subtitle run holds the {lane} lock; skipping this tick")
@@ -885,8 +896,10 @@ def tick(dry, look_back_h=0, lane="all", loop=False):
                 save_state(st)
             log("first tick: only gate results from now on are acted on")
         done, considered, tv_flags = 0, 0, []
+        if "tv" in lanes:                                       # new episodes first: someone is about to watch them
+            tv_step(st, dry)
         if "new" in lanes:
-            done, considered, tv_flags = new_downloads(st, dry, look_back_h, t_tick)
+            done, considered, tv_flags = movie_step(st, dry, look_back_h)
         if "backlog" in lanes:
             if loop and lane == "backlog" and not dry:
                 box = {"st": st}
@@ -947,7 +960,7 @@ def sweep(n, max_minutes, st=None, max_replace=None):
     if os.path.exists(PAUSE):
         return log("PAUSED; nothing done")
     if st is None:
-        lk = r.acquire("new", "backlog")
+        lk = r.acquire(*r.LANE_LOCKS)
         if lk is None:
             return log("another subtitle run holds the lock")
         r.recover()
@@ -1053,8 +1066,8 @@ def spot(title, verdict):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true"); ap.add_argument("--look-back-hours", type=float, default=0, help="with --dry-run only: pretend go-live was this long ago")
-    ap.add_argument("--lane", choices=("all", "new", "backlog"), default="all",
-                    help="which lane this run is: all = the original single tick (default); new = new downloads only; backlog = old library only. Each lane has its own lock, so the two can run at the same time")
+    ap.add_argument("--lane", choices=("all", "new", "tv", "backlog"), default="all",
+                    help="which lane this run is: all = the original single tick (default); new = new movies only; tv = new-download TV only; backlog = old library only. Each lane has its own lock, so they can run at the same time")
     ap.add_argument("--loop", action="store_true",
                     help="with --lane backlog: keep starting the next pass straight away for up to 45 minutes instead of one pass per run (cron relaunches it)")
     ap.add_argument("--status", action="store_true")

@@ -20,7 +20,8 @@ class Sandbox(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self._old = (dict(rep.LANE_LOCKS), enf.STATE_FILE, enf.PAUSE) if hasattr(rep, "LANE_LOCKS") else None
         if self._old:
-            rep.LANE_LOCKS.update({"new": os.path.join(self.tmp, "lock"), "backlog": os.path.join(self.tmp, "lock-backlog")})
+            rep.LANE_LOCKS.update({"new": os.path.join(self.tmp, "lock"), "backlog": os.path.join(self.tmp, "lock-backlog"),
+                                   "tv": os.path.join(self.tmp, "lock-tv")})
         enf.STATE_FILE = os.path.join(self.tmp, "enforce-state.json")
         enf.PAUSE = os.path.join(self.tmp, "PAUSE")
         self._want = enf.WANT
@@ -59,6 +60,33 @@ class LaneLocks(Sandbox):
         a = rep.acquire("backlog")
         self.assertIsNone(rep.acquire("new", "backlog"))       # got "new", failed on "backlog": must give "new" back
         n = rep.acquire("new"); self.assertIsNotNone(n); n.release()
+        a.release()
+
+
+class LiveLockTable(unittest.TestCase):
+    """The Sandbox adds its own tv lock, which would hide a missing entry in the REAL table."""
+    def test_three_lanes_each_with_their_own_lock_file(self):
+        self.assertEqual(sorted(rep.LANE_LOCKS), ["backlog", "new", "tv"])
+        self.assertEqual(len(set(rep.LANE_LOCKS.values())), 3)
+
+
+class TvLaneLock(Sandbox):
+    def test_tv_lock_is_independent_of_the_other_two(self):
+        a, b, c = rep.acquire("tv"), rep.acquire("new"), rep.acquire("backlog")
+        self.assertTrue(a and b and c)
+        for x in (a, b, c): x.release()
+
+    def test_manual_tools_wait_for_the_tv_lane_too(self):
+        a = rep.acquire("tv")
+        self.assertIsNone(rep.acquire(*rep.LANE_LOCKS))
+        a.release()
+        every = rep.acquire(*rep.LANE_LOCKS); self.assertIsNotNone(every)
+        self.assertIsNone(rep.acquire("tv"))
+        every.release()
+
+    def test_recovery_leaves_alone_while_the_tv_lane_is_mid_replacement(self):
+        a = rep.acquire("tv")
+        self.assertFalse(rep.recover_if_idle(("new",)))        # restoring "the original" now would undo the tv lane's in-flight work
         a.release()
 
 
@@ -120,16 +148,17 @@ class StateIsolation(Sandbox):
         stale = enf.load_state()                               # new lane loaded early
         other = enf.load_state(); other["backlog_tv"]["handled"].append("eid:2")
         enf.LANE = "backlog"; enf.save_state(other)            # backlog lane saved meanwhile
-        stale["replaced"] = 5; stale["tv"]["handled"].append("t2")
-        enf.LANE = "new"; enf.save_state(stale)                # new lane saves its stale copy
+        stale["replaced"] = 5; stale["handled"].append("m2")
+        enf.LANE = "new"; enf.save_state(stale)                # movie lane saves its stale copy
         d = self.disk()
         self.assertEqual(d["backlog_tv"]["handled"], ["eid:1", "eid:2"])
-        self.assertEqual((d["replaced"], d["tv"]["handled"]), (5, ["t1", "t2"]))
+        self.assertEqual((d["replaced"], d["handled"]), (5, ["m1", "m2"]))
 
     def test_backlog_lane_does_not_wipe_new_lane_progress(self):
         stale = enf.load_state()                               # backlog lane loaded early
         other = enf.load_state(); other["tv"]["handled"].append("t2"); other["handled"].append("m2")
-        enf.LANE = "new"; enf.save_state(other)
+        enf.LANE = "tv"; enf.save_state(other)                 # the tv lane owns "tv"...
+        enf.LANE = "new"; enf.save_state(other)                # ...the movie lane owns the movie keys
         stale["backlog_tv"]["handled"].append("eid:2")
         enf.LANE = "backlog"; enf.save_state(stale)
         d = self.disk()
@@ -143,6 +172,28 @@ class StateIsolation(Sandbox):
         enf.LANE = "backlog"; enf.save_state(b)                # the backlog digest also adds movie titles to the spot list
         self.assertEqual(sorted(self.disk()["spot"]), ["Movie A", "Movie B"])
 
+    def test_tv_lane_writes_only_its_own_section(self):
+        stale = enf.load_state()                               # tv lane loaded early
+        other = enf.load_state(); other["handled"].append("m2"); other["backlog_tv"]["handled"].append("eid:2")
+        enf.LANE = "new"; enf.save_state(other)                # the movie lane saved meanwhile...
+        enf.LANE = "backlog"; enf.save_state(other)            # ...and so did the backlog
+        stale["tv"]["handled"].append("t2"); stale["replaced"] = 99
+        enf.LANE = "tv"; enf.save_state(stale)
+        d = self.disk()
+        self.assertEqual(d["tv"]["handled"], ["t1", "t2"])
+        self.assertEqual(d["handled"], ["m1", "m2"]); self.assertEqual(d["replaced"], 0)   # movie keys untouched by the tv lane
+        self.assertEqual(d["backlog_tv"]["handled"], ["eid:1", "eid:2"])
+
+    def test_movie_lane_no_longer_writes_tv_progress(self):
+        stale = enf.load_state()                               # movie lane loaded early
+        other = enf.load_state(); other["tv"]["handled"].append("t2")
+        enf.LANE = "tv"; enf.save_state(other)
+        stale["handled"].append("m2"); stale["tv"]["handled"] = ["old"]
+        enf.LANE = "new"; enf.save_state(stale)
+        d = self.disk()
+        self.assertEqual(d["tv"]["handled"], ["t1", "t2"])     # the stale copy did not wipe the tv lane
+        self.assertEqual(d["handled"], ["m1", "m2"])
+
     def test_all_lane_still_writes_everything(self):
         st = enf.load_state(); st["replaced"] = 9; st["backlog_tv"]["handled"] = ["eid:9"]; st["spot"] = []
         enf.LANE = "all"; enf.save_state(st)
@@ -151,47 +202,60 @@ class StateIsolation(Sandbox):
 
 
 class TickRouting(Sandbox):
-    """tick(lane): "new" does only new-download work, "backlog" only the backlog lane, "all" (cron today) both, and each lane
-    takes only its own lock so a long job in one never blocks the other."""
+    """tick(lane): "new" does only the movie work, "tv" only new-download TV, "backlog" only the backlog; "all" runs all three, TV first.
+    Each lane takes only its own lock so a long job in one never blocks the others (a movie hunt can hold the new lane for an hour)."""
     def setUp(self):
         super().setUp()
         json.dump({"since_ts": 1, "handled": [], "replaced": 0, "attempts": {}, "spot": []}, open(enf.STATE_FILE, "w"))
         self.ran = []
-        self._saved = (enf.new_downloads if hasattr(enf, "new_downloads") else None, enf.backlog_lane, rep.recover, enf.LANE)
-        enf.new_downloads = lambda st, dry, look_back_h, t_tick: self.ran.append("new") or (0, 0, [])
+        self._saved = (enf.movie_step, enf.tv_step, enf.backlog_lane, rep.recover, enf.LANE)
+        enf.movie_step = lambda st, dry, look_back_h: self.ran.append("new") or (0, 0, [])
+        enf.tv_step = lambda st, dry, look_back_h=0: self.ran.append("tv")
         enf.backlog_lane = lambda st, dry, t_tick: self.ran.append("backlog")
         rep.recover = lambda: None
 
     def tearDown(self):
-        enf.new_downloads, enf.backlog_lane, rep.recover, enf.LANE = self._saved
+        enf.movie_step, enf.tv_step, enf.backlog_lane, rep.recover, enf.LANE = self._saved
         super().tearDown()
 
     def test_each_lane_runs_only_its_own_work(self):
-        enf.tick(False, lane="new");     self.assertEqual(self.ran, ["new"])
-        self.ran.clear(); enf.tick(False, lane="backlog"); self.assertEqual(self.ran, ["backlog"])
-        self.ran.clear(); enf.tick(False, lane="all");     self.assertEqual(self.ran, ["new", "backlog"])
+        for lane in ("new", "tv", "backlog"):
+            self.ran.clear(); enf.tick(False, lane=lane); self.assertEqual(self.ran, [lane])
+
+    def test_all_runs_everything_with_tv_before_movies(self):
+        enf.tick(False, lane="all")
+        self.assertEqual(self.ran, ["tv", "new", "backlog"])    # new episodes are what people are about to watch
 
     def test_a_busy_backlog_lane_does_not_stop_new_downloads(self):
         busy = rep.acquire("backlog")                          # a long backlog replacement is running
-        enf.tick(False, lane="new")
-        self.assertEqual(self.ran, ["new"])
+        enf.tick(False, lane="new"); enf.tick(False, lane="tv")
+        self.assertEqual(self.ran, ["new", "tv"])
         self.ran.clear(); enf.tick(False, lane="backlog")      # but a second backlog tick must skip
         self.assertEqual(self.ran, [])
         busy.release()
 
-    def test_a_busy_new_lane_does_not_stop_the_backlog(self):
-        busy = rep.acquire("new")                              # a long new-download job (e.g. a season pack) is running
-        enf.tick(False, lane="backlog")
-        self.assertEqual(self.ran, ["backlog"])
+    def test_a_long_movie_hunt_does_not_stop_new_tv(self):
+        busy = rep.acquire("new")                              # a movie hunt is running (up to an hour)
+        enf.tick(False, lane="tv"); enf.tick(False, lane="backlog")
+        self.assertEqual(self.ran, ["tv", "backlog"])          # TV is no longer stuck behind it
+        busy.release()
+
+    def test_a_busy_tv_lane_does_not_stop_movies_or_backlog(self):
+        busy = rep.acquire("tv")
+        enf.tick(False, lane="new"); enf.tick(False, lane="backlog")
+        self.assertEqual(self.ran, ["new", "backlog"])
+        self.ran.clear(); enf.tick(False, lane="tv")           # a second tv tick must skip
+        self.assertEqual(self.ran, [])
         busy.release()
 
     def test_locks_are_released_after_a_tick(self):
-        enf.tick(False, lane="all")
-        free = rep.acquire("new", "backlog"); self.assertIsNotNone(free); free.release()
+        for lane in ("all", "tv", "new", "backlog"):
+            enf.tick(False, lane=lane)
+        free = rep.acquire(*rep.LANE_LOCKS); self.assertIsNotNone(free); free.release()
 
     def test_state_is_saved_for_the_running_lane_only(self):
-        enf.tick(False, lane="backlog")
-        self.assertEqual(enf.LANE, "backlog")                  # save_state used the lane's merge rules
+        enf.tick(False, lane="tv")
+        self.assertEqual(enf.LANE, "tv")                       # save_state used the lane's merge rules
 
 
 class IoBackoff(unittest.TestCase):
@@ -253,6 +317,8 @@ class BacklogLaneBehaviour(Sandbox):
 class ManualToolsTakeEveryLane(Sandbox):
     """Manual runs, dry runs and --spot need the whole subtitle tree to themselves: they must refuse (or wait) while ANY lane is
     working. The real work is stubbed so a failing test can never reach live data."""
+    BUSY = "backlog"
+
     def setUp(self):
         super().setUp()
         def boom(*a, **k):
@@ -261,7 +327,7 @@ class ManualToolsTakeEveryLane(Sandbox):
         rep.LOCK = os.path.join(self.tmp, "lock")              # the legacy path must not point at the live lock either
         rep.ro_db, rep.find_movie, enf.tv_step, enf.tv_core, enf._load = boom, boom, boom, boom, boom
         enf.tv_backlog_items, enf.watch_shows, enf.order_tv_backlog = (lambda: []), (lambda: []), (lambda *a: [{'eid': 1, 'show': 'X', 'season': 1, 'episode': 1}])
-        self.busy = rep.acquire("backlog")                      # a backlog replacement is running
+        self.busy = rep.acquire(self.BUSY)                      # a replacement is running in this lane
 
     def tearDown(self):
         self.busy.release()
@@ -294,6 +360,11 @@ class ManualToolsTakeEveryLane(Sandbox):
         self.assertTrue(slept)                                 # it did wait for the busy lane first
 
 
+class ManualToolsTakeEveryLaneTv(ManualToolsTakeEveryLane):
+    """Same guarantees while the new TV lane is the one that is busy."""
+    BUSY = "tv"
+
+
 class CommandLine(unittest.TestCase):
     def run_main(self, *argv):
         seen, old_tick, old_argv = [], enf.tick, enf.sys.argv
@@ -311,29 +382,11 @@ class CommandLine(unittest.TestCase):
     def test_lane_option(self):
         self.assertEqual(self.run_main("--lane", "new"), ["new"])
         self.assertEqual(self.run_main("--lane", "backlog"), ["backlog"])
+        self.assertEqual(self.run_main("--lane", "tv"), ["tv"])
 
     def test_unknown_lane_is_rejected(self):
         with self.assertRaises(SystemExit):
             self.run_main("--lane", "sideways")
-
-
-class NewLaneOrder(unittest.TestCase):
-    """New episodes are what people are about to watch; the movie step can run for an hour or more (up to 5 titles at ~25 min).
-    TV goes first so it is never stuck behind movie work."""
-    def test_tv_before_movies(self):
-        order, saved = [], (getattr(enf, "tv_step", None), getattr(enf, "movie_step", None))
-        def never(*a, **k):
-            raise AssertionError("a test must never start the real gate")
-        old_run, enf.subprocess.run = enf.subprocess.run, never
-        self.addCleanup(setattr, enf.subprocess, "run", old_run)
-        enf.tv_step = lambda st, dry: order.append("tv")
-        enf.movie_step = lambda st, dry, look_back_h: order.append("movie") or (2, 7, ["flag"])
-        try:
-            res = enf.new_downloads({"tv": {"enabled": True}}, False, 0, 0)
-        finally:
-            enf.tv_step, enf.movie_step = saved
-        self.assertEqual(order, ["tv", "movie"])
-        self.assertEqual(res, (2, 7, ["flag"]))                # the movie step's numbers still reach the tick's log line
 
 
 class BacklogStatus(Sandbox):
@@ -573,6 +626,21 @@ class SeedFromHistory(Sandbox):
         self.assertEqual(n, 1)
         self.assertEqual(list(st["unresolved"]), [enf.content_key(a)])
         self.assertEqual(st["unresolved"][enf.content_key(a)], 100.0)           # keeps the real time, so the cooldown counts from then
+
+    def test_seed_reads_the_real_ledger_timestamp_format(self):
+        """The ledger writes enforce rows with ts as TEXT ("2026-11-15T19:30:15", local time), not a number. The first live run crashed on it."""
+        a = os.path.join(self.tmp, "A (2001).en.srt"); open(a, "w").write("a")
+        when = enf.datetime.datetime(2026, 12, 1, 12, 0, 0)
+        ledger = [{"title": "A", "event": "enforce", "outcome": "unresolved", "how": "x", "ts": when.isoformat(timespec="seconds")}]
+        st = {}
+        n = enf.seed_unresolved(st, ledger, lambda t: {"title": t, "sub": a}, now=when.timestamp() + 86400)
+        self.assertEqual(n, 1)
+        self.assertEqual(st["unresolved"][enf.content_key(a)], when.timestamp())          # the real failure time, so the cooldown counts from then
+
+    def test_seed_ignores_rows_with_no_usable_time(self):
+        a = os.path.join(self.tmp, "A (2001).en.srt"); open(a, "w").write("a")
+        ledger = [{"title": "A", "event": "enforce", "outcome": "unresolved", "ts": "not a date"}]
+        self.assertEqual(enf.seed_unresolved({}, ledger, lambda t: {"title": t, "sub": a}, now=1e9), 0)
 
     def test_seed_skips_titles_it_cannot_find_or_whose_sub_is_gone(self):
         ledger = [{"title": "Gone", "event": "enforce", "outcome": "unresolved", "ts": 1.0},

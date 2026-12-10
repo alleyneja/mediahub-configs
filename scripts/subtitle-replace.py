@@ -26,7 +26,7 @@ SKIP_FILE = os.path.join(ROOT, "skip-titles.txt")      # one show or movie per l
 
 # One lock per lane. "new" is the original lock file, so anything that only knows LOCK still excludes the new-downloads lane.
 # Anything that must have the whole subtitle tree to itself (manual runs, --spot, dry runs) takes every lane: acquire("new", "backlog").
-LANE_LOCKS = {"new": LOCK, "backlog": LOCK + "-backlog"}
+LANE_LOCKS = {"new": LOCK, "backlog": LOCK + "-backlog", "tv": LOCK + "-tv"}
 
 
 class Held:
