@@ -26,6 +26,49 @@ _last_reported_ids = set()
 # process lifetime; the skip itself is re-evaluated every tick).
 _edition_skips_reported = set()
 
+# Same, for albums held back for being too large.
+_oversize_reported = set()
+
+
+def _hold_oversize_albums(albums, config):
+    """Leave very large albums for manual queueing.
+
+    One 366-track "Sessions" dump (Dec 9 2026) ran 6.5h and ended in a YouTube
+    bot block that paused the whole queue. Counts missing tracks;
+    scheduler_max_album_tracks = 0 in the app config disables.
+    """
+    limit = int(config.get("scheduler_max_album_tracks", 100))
+    if limit <= 0:
+        return albums
+    held = [a for a in albums if a.get("missingTrackCount", 0) > limit]
+    if not held:
+        return albums
+    new = [a for a in held if a["id"] not in _oversize_reported]
+    if new:
+        _oversize_reported.update(a["id"] for a in new)
+        names = "\n".join(
+            f"- {a.get('artist', {}).get('artistName', '')} - {a.get('title', '')}"
+            f" ({a['missingTrackCount']} tracks)" for a in new[:15]
+        )
+        logger.info(
+            "Scheduler: holding %d albums with more than %d missing tracks",
+            len(new), limit,
+        )
+        send_notifications(
+            f"Scheduler: held {len(new)} large album(s)",
+            log_type="album_error",
+            embed_data={
+                "title": "Scheduler: large album held",
+                "description": (
+                    f"More than {limit} missing tracks, so not queued"
+                    " automatically. Queue by hand if you do want it:\n" + names
+                ),
+                "color": 0x95A5A6,
+            },
+        )
+    held_ids = {a["id"] for a in held}
+    return [a for a in albums if a["id"] not in held_ids]
+
 
 def _skip_owned_editions(albums, config):
     """Drop albums that are another edition of an album Jay already mostly owns.
@@ -131,6 +174,7 @@ def _scheduled_check():
         return
 
     new_albums = _skip_owned_editions(new_albums, config)
+    new_albums = _hold_oversize_albums(new_albums, config)
     if not new_albums:
         return
 

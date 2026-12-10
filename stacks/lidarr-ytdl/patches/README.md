@@ -133,3 +133,13 @@ compares the measured file with the MusicBrainz length. More than `duration_tole
 Over by more than 25% the candidate is rejected and its URL banned; over by less it is
 held as a last resort (like a shorter cut), so a clean upload wins and an intro'd one
 is still better than no song.
+
+# Large albums held for manual queueing (Dec 10, `scheduler.py`)
+
+The scheduler no longer queues an album missing more than `scheduler_max_album_tracks`
+tracks (default 100, 0 = off; app config). It says so once in #media-alerts ("large album
+held"); queue it by hand if wanted, which is not limited. Why: a 366-track Juice WRLD
+"Sessions" album ran 6.5h on Dec 8-9, ended in a YouTube bot block, and the breaker left
+the whole queue paused for 28h. Do not drop the filter above the one-pass step: a held,
+never-attempted album must not defer other albums' retries.
+Tests: `python3 patches/test_size_hold.py`.
