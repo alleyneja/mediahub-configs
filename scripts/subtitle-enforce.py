@@ -287,6 +287,24 @@ def seed_unresolved(st, ledger_rows, find, now=None):
     return n
 
 
+def take_every_lane(why):
+    """Wait for both lane locks and return them. While waiting, create WANT so a running backlog --loop steps aside between passes;
+    without that a manual tool could wait the loop's whole 45 minutes (or forever: the loop is busy nearly all the time)."""
+    waited = False
+    try:
+        while True:
+            lk = r.acquire("new", "backlog")
+            if lk is not None:
+                return lk
+            if not waited:
+                print(f"a subtitle run is in progress; waiting for it to finish {why}..."); waited = True
+                os.makedirs(ROOT, exist_ok=True); open(WANT, "w").close()
+            time.sleep(10)
+    finally:
+        if waited and os.path.exists(WANT):
+            os.remove(WANT)
+
+
 def seed_unresolved_cli():
     rows = []
     for l in open(r.LEDGER):
@@ -299,9 +317,7 @@ def seed_unresolved_cli():
             return r.find_movie(title)
         except (SystemExit, Exception):
             return None
-    lk = r.acquire("new", "backlog")
-    if lk is None:
-        return print("a subtitle run is in progress; try again when it ends")
+    lk = take_every_lane("before seeding")
     try:
         st = load_state()
         n = seed_unresolved(st, rows, find)
@@ -1017,19 +1033,7 @@ def spot(title, verdict):
         sys.exit("verdict must be good or bad")
     # A running tick loads the state at its start and saves it at its end, so a verdict written meanwhile is overwritten.
     # Wait for the shared lock, then read and write the state while holding it.
-    waited = False
-    try:
-        while True:
-            lk = r.acquire("new", "backlog")
-            if lk is not None:
-                break
-            if not waited:
-                print("a subtitle run is in progress; waiting for it to finish so the verdict is not overwritten..."); waited = True
-                os.makedirs(ROOT, exist_ok=True); open(WANT, "w").close()      # ask a running backlog --loop to step aside between passes
-            time.sleep(10)
-    finally:
-        if waited and os.path.exists(WANT):
-            os.remove(WANT)
+    lk = take_every_lane("so the verdict is not overwritten")
     st = load_state()
     if not st:
         sys.exit("no enforce state yet")

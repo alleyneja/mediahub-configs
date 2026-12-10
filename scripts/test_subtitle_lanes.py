@@ -443,6 +443,27 @@ class ManualToolHandoff(Sandbox):
         self.assertFalse(os.path.exists(enf.WANT))             # and it is gone afterwards
 
 
+class SeedHandoff(Sandbox):
+    """--seed-unresolved takes every lane. With the backlog loop running nearly all the time it never got the locks (Dec 9: gave up
+    after 3 h), so like --spot it must ask the loop to step aside while it waits."""
+    def test_seed_announces_it_is_waiting_and_cleans_up(self):
+        ledger = os.path.join(self.tmp, "ledger.jsonl"); open(ledger, "w").close()
+        old_ledger, rep.LEDGER = rep.LEDGER, ledger
+        json.dump({"since_ts": 1, "handled": [], "replaced": 0, "attempts": {}, "spot": []}, open(enf.STATE_FILE, "w"))
+        busy = rep.acquire("backlog")
+        seen, old_sleep = [], enf.time.sleep
+        def fake_sleep(n):
+            seen.append(os.path.exists(enf.WANT)); busy.release()
+        enf.time.sleep = fake_sleep
+        try:
+            enf.seed_unresolved_cli()
+        finally:
+            enf.time.sleep, rep.LEDGER = old_sleep, old_ledger
+        self.assertEqual(seen, [True])                     # the loop could see the request while the seeding waited
+        self.assertFalse(os.path.exists(enf.WANT))         # and it is gone afterwards
+        self.assertIn("unresolved", json.load(open(enf.STATE_FILE)))   # and it did run, not just give up
+
+
 class LoopFlag(unittest.TestCase):
     def test_loop_flag_reaches_tick(self):
         seen, old_tick, old_argv = [], enf.tick, enf.sys.argv
