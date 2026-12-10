@@ -1,5 +1,8 @@
 # Subtitle Gate: Enforce Mode (auto-replace) Decision Record
 
+> **Current state (lanes, caps, retry memory, cron) is in `subtitle-lanes.md`.** This file is the dated decision record; its status line and caps below are out of date.
+
+
 **Status:** APPROVED by Jay 2026-11-16 (record and building the wrapper). BUILT, NOT LIVE: `scripts/subtitle-enforce.py` is tested but has no cron line. Go-live (the cron line) needs Jay's separate OK.
 **Issue:** alleyneja/mediahub-issues#73. **Parents:** [subtitle-quality-gate.md](subtitle-quality-gate.md), [subtitle-replace-t0.md](subtitle-replace-t0.md), [subtitle-subsource-direct.md](subtitle-subsource-direct.md)
 
