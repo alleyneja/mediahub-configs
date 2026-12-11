@@ -24,11 +24,25 @@ def sonarr(path, key, data=None):
     return json.load(urllib.request.urlopen(req, timeout=300))
 
 
+def sidecars(episode_id, key):
+    """Subtitle files next to the current copy. Sonarr removes them when it replaces a file."""
+    current = sonarr(f"episode/{episode_id}", key).get("episodeFile")
+    if not current:
+        return {}
+    stem = os.path.splitext(current["path"].replace("/data/", "/mnt/media/", 1))[0]
+    saved = {}
+    for srt in glob.glob(glob.escape(stem) + ".*srt"):
+        with open(srt, "rb") as f:
+            saved[srt] = f.read()
+    return saved
+
+
 def import_one(path, show, number, key):
     episode = [e for e in sonarr(f"episode?seriesId={show['series']}", key)
                if e["seasonNumber"] == 1 and e["episodeNumber"] == number][0]
     items = sonarr("manualimport?" + urllib.parse.urlencode({"folder": SONARR_PATH, "filterExistingFiles": "false"}), key)
     item = [i for i in items if i["path"].endswith("/" + os.path.basename(path))][0]
+    subtitles = sidecars(episode["id"], key)
     cmd = sonarr("command", key, {"name": "ManualImport", "importMode": "move", "files": [{
         "path": item["path"], "seriesId": show["series"], "episodeIds": [episode["id"]],
         "quality": item["quality"], "languages": [{"id": 3, "name": "Spanish"}], "releaseGroup": ""}]})
@@ -39,6 +53,10 @@ def import_one(path, show, number, key):
         time.sleep(5)
     if os.path.exists(path) or not sonarr(f"episode/{episode['id']}", key)["hasFile"]:
         raise RuntimeError(f"Sonarr did not take the file (command {status})")
+    for srt, content in subtitles.items():
+        if not os.path.exists(srt):
+            with open(srt, "wb") as f:
+                f.write(content)
 
 
 def main():
