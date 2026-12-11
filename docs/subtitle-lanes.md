@@ -28,7 +28,7 @@ replaced by hunting candidates through Bazarr, re-syncing and re-measuring each;
 - Backlog TV: 40 measured, `BL_PASS_REPLACE`, 10 min budget per pass (trial values in the code).
 - Movies (new lane): `CAP = 5` titles per tick; a hopeless movie costs ~9 candidates (~15-20 min on a quiet NAS).
 - KNOWN BEHAVIOUR: in `tv_core` reaching the DAILY cap `break`s, so the lane stops measuring too until midnight. Candidate fix: keep measuring and park FAILs as
-  "waiting for room". Not built; decide after seeing whether the cap actually binds.
+  "waiting for room". Not built; the cap bound on 2026-12-10 (see below).
 
 ## Retry memory (2026-12-09/10)
 A failed search used to be retried forever: the restore changes the file's mtime, which was part of the "handled" key. Now `content_key(path)` = path + sha1 of the
@@ -41,10 +41,17 @@ from the ledger. Ledger `ts` for enforce rows is local-time TEXT, not a number.
 - New content ~54 episodes/day, ~3 movies/day. Candidate try: 1.4-1.9 min quiet NAS, 3.9+ min while the NAS was saturated by downloads.
 - Before the tv lane, new TV waited a median ~61 h (1,231 files queued): short TV step, then up to an hour of movies, plus the old 12/day cap.
 
+## First full day with the tv lane (checked 2026-12-10 18:00)
+- Why recorded: the tv lane is much slower than first guessed (~80/h); do not size changes on that guess.
+- New-TV queue 1,227 (early morning) -> 1,083; median age of waiting files 72 h (was ~61 h); 91 are under a day old.
+- tv lane 06:33-17:55: 206 measured (~18/h), 141 FAIL. Of those 49 replaced, 92 unresolved. Three shows account for 75 of the 92.
+- The 60/day cap counts successful replacements only. It was reached at 17:55, so the lane stops measuring until midnight.
+- Backlog TV: 9,547 (06:01) -> ~9,430 still to look at; 28 replaced today. No tracebacks in any lane log.
+
 ## Deploying changes safely
 A running tick keeps the OLD code until it exits (movie ticks can run an hour). Before deploying, comment out the lane cron lines (or check `ps` for a tick that
 started before the deploy and wait for it), because old code runs TV itself and saves non-backlog keys. Run every suite in the repo after copying.
 
 ## Open decisions (Jay)
 - Spot-check rate: every 5th replacement is flagged (~20/day at the higher volume). Unchanged, unanswered.
-- Daily TV cap / waiting list (above). Possible shorter budget for hopeless movies. Optional lane for movies' backlog is not needed (movie backlog finished 2026-12-08).
+- Daily TV cap / waiting list (above). Stop hunting for shows where nothing ever passes (proposed 2026-12-10). Possible shorter budget for hopeless movies. Optional lane for movies' backlog is not needed (movie backlog finished 2026-12-08).
