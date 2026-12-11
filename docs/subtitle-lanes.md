@@ -48,6 +48,13 @@ from the ledger. Ledger `ts` for enforce rows is local-time TEXT, not a number.
 - The 60/day cap counts successful replacements only. It was reached at 17:55, so the lane stops measuring until midnight.
 - Backlog TV: 9,547 (06:01) -> ~9,430 still to look at; 28 replaced today. No tracebacks in any lane log.
 
+## Bazarr subtitle upgrades are OFF on purpose (2026-12-11). Do not turn back on without fixing the below.
+- Why: Bazarr's weekly upgrade (Mondays ~18:00, last 7 days of downloads, manual ones included) ranks by metadata, not timing. It overwrote 430
+  gate-replaced subtitles (337 episodes, 93 movies) on 11-23, 11-30 and 12-07 with unchecked files.
+- Set: `upgrade_subs: false` in Bazarr (was true), via `POST /api/system/settings` `settings-general-upgrade_subs=false`. Revert with `=true`.
+- Verify: `docker exec bazarr grep upgrade_subs /config/config/config.yaml`. The scheduled job still lists, but finds nothing when off.
+- Still open: re-check the overwritten ones; the gate's Bazarr blacklist rows hold UUID tokens, not provider ids, so rejected subs can return.
+
 ## Deploying changes safely
 A running tick keeps the OLD code until it exits (movie ticks can run an hour). Before deploying, comment out the lane cron lines (or check `ps` for a tick that
 started before the deploy and wait for it), because old code runs TV itself and saves non-backlog keys. Run every suite in the repo after copying.
