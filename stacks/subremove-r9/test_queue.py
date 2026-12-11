@@ -1,0 +1,38 @@
+import os, tempfile, time, unittest
+import subqueue
+
+SHOWS = [{"name": "A", "series": 1, "area": [1, 2, 3, 4]}, {"name": "B", "series": 2, "area": None}]
+
+class Candidates(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+
+    def touch(self, rel, age=3600):
+        p = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").close()
+        os.utime(p, (time.time() - age,) * 2)
+
+    def keys(self, state=None):
+        return [c[0] for c in subqueue.candidates(SHOWS, [self.root], state or {"done": [], "failed": {}})]
+
+    def test_finds_finished_episodes_in_order(self):
+        self.touch("x/A - S01E002.avi"); self.touch("y/z/A - S01E001.avi")
+        self.assertEqual(self.keys(), ["A - S01E001", "A - S01E002"])
+
+    def test_skips_partial_and_fresh_files(self):
+        self.touch("A - S01E001.avi.!qB"); self.touch("A - S01E002.avi", age=5)
+        self.assertEqual(self.keys(), [])
+
+    def test_skips_done_and_twice_failed_but_retries_once(self):
+        for n in (1, 2, 3):
+            self.touch(f"A - S01E00{n}.avi")
+        state = {"done": ["A - S01E001"], "failed": {"A - S01E002": 2, "A - S01E003": 1}}
+        self.assertEqual(self.keys(state), ["A - S01E003"])
+
+    def test_holds_show_without_measured_area(self):
+        self.touch("B - S01E001.avi")
+        self.assertEqual(self.keys(), [])
+
+if __name__ == "__main__":
+    unittest.main()
