@@ -15,6 +15,21 @@ class T(unittest.TestCase):
         # a later start for the same title reopens it
         self.assertIn("A", rep.dangling_titles(rows + [{"title": "A", "event": "start"}]))
 
+    def test_a_passed_candidate_may_be_tried_again_but_a_failed_one_may_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rep.LEDGER = os.path.join(tmp, "ledger.jsonl")
+            def row(release, state, provider="whisperai"):
+                return {"title": "M", "event": "candidate", "provider": provider, "release": release, "uploader": "None", "state": state}
+            self._ledger([row("w-passed", "PASS"), row("w-failed", "FAIL"), row("w-unver", "UNVERIFIABLE"),
+                          row("sub-passed", "PASS", "opensubtitlescom"), row("flip", "PASS"), row("flip", "FAIL")])
+            tried = rep.ledger_tried("M")
+            # a subtitle that passed and was later overwritten must stay available; rejected ones must not come back
+            self.assertNotIn(("whisperai", "w-passed", "None"), tried)
+            self.assertNotIn(("opensubtitlescom", "sub-passed", "None"), tried)
+            self.assertIn(("whisperai", "w-failed", "None"), tried)
+            self.assertIn(("whisperai", "w-unver", "None"), tried)
+            self.assertIn(("whisperai", "flip", "None"), tried)     # the latest measurement wins
+
     def _setup(self, tmp, live_bytes):
         rep.ROOT = tmp; rep.LEDGER = os.path.join(tmp, "ledger.jsonl")
         lib = os.path.join(tmp, "lib"); os.makedirs(lib)

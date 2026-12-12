@@ -222,14 +222,18 @@ def guard():
 
 
 def ledger_tried(title):
-    """(provider, release, uploader) of every candidate already measured for this title in earlier runs."""
-    out = set()
+    """(provider, release, uploader) of candidates already measured for this title that did NOT pass.
+
+    A candidate that passed stays available: if something later overwrites it (Bazarr's upgrades did), it must be usable
+    again. Every whisperai result has the same release text, so excluding passes made whisperai unusable for good.
+    The latest measurement of a candidate wins."""
+    latest = {}
     if os.path.exists(LEDGER):
         for l in open(LEDGER):
             d = json.loads(l)
             if d.get("title") == title and d.get("event") == "candidate" and d.get("release") is not None:
-                out.add((d["provider"], d["release"], d.get("uploader")))
-    return out
+                latest[(d["provider"], d["release"], d.get("uploader"))] = d.get("state")
+    return {k for k, state in latest.items() if state != "PASS"}
 
 
 def candidates(m, tried):
