@@ -390,6 +390,9 @@ filtering:
     - domain: tautulli.lan
       answer: R9_IP_PLACEHOLDER
       enabled: true
+    - domain: miru.lan
+      answer: R9_IP_PLACEHOLDER
+      enabled: true
     - domain: gym.lan
       answer: SERVER_IP_PLACEHOLDER
       enabled: true
