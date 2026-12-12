@@ -5,7 +5,7 @@ Russian subtitles painted into the picture. This queue paints over them with LaM
 
 | Part | Runs on | What |
 |---|---|---|
-| `subqueue.py` | r9, cron every 10 min under flock | one finished episode at a time; pauses while Plex or Sunshine is in use |
+| `subqueue.py` | r9, cron every 10 min under flock | one finished episode at a time; pauses while Sunshine (game streaming) is in use; Plex playback does not pause it (2026-12-12) |
 | `import_cleaned.py` | production, cron every 15 min | Sonarr import of cleaned copies; Discord alert on failure |
 | `shows.json` | both | which series, and the strip (ymin ymax xmin xmax) to clean |
 

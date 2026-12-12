@@ -4,7 +4,7 @@
 Reads episodes from the torrent folders (never changes them) and writes cleaned copies to
 CLEANED on the NAS, where import_cleaned.py on production hands them to Sonarr.
 """
-import glob, json, os, re, subprocess, sys, time, urllib.request
+import glob, json, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOTS = ["/mnt/media/downloads/complete", "/mnt/media/downloads/incomplete"]
@@ -47,23 +47,11 @@ def sh(cmd, timeout=7200, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
 
 
-def watching_video(sessions_xml):
-    """Plex lists video (movies, episodes, Live TV) as <Video> and music as <Track>. Music needs no graphics card."""
-    return b"<Video " in sessions_xml
-
-
 def busy():
-    """True while someone is streaming or gaming, or a hand-started removal is running."""
+    """True while someone is game streaming, or a hand-started removal is running. Plex playback does not count:
+    it uses the card's separate video decode/encode units."""
     if marker_active() or sh(["pgrep", "-f", "^bash run.sh"]).returncode == 0:
         return True
-    token = sh(["docker", "exec", "plex", "sh", "-c",
-                r'sed -n "s/.*PlexOnlineToken=\"\([^\"]*\)\".*/\1/p" "/config/Library/Application Support/Plex Media Server/Preferences.xml"']).stdout.strip()
-    try:
-        req = urllib.request.Request("http://127.0.0.1:32400/status/sessions", headers={"X-Plex-Token": token})
-        if watching_video(urllib.request.urlopen(req, timeout=10).read()):
-            return True
-    except OSError:
-        pass  # Plex down means nobody is streaming from it
     log = os.path.expanduser("~/.config/sunshine/sunshine.log")
     if os.path.exists(log):
         with open(log, errors="replace") as f:

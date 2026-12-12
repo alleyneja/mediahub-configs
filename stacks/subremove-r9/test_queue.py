@@ -1,3 +1,6 @@
+from unittest import mock
+import subprocess
+import io
 import os, tempfile, time, unittest
 import subqueue
 
@@ -51,18 +54,17 @@ class PauseMarker(unittest.TestCase):
         os.utime(self.path, (old, old))
         self.assertFalse(subqueue.marker_active(self.path))
 
-class PlexSessions(unittest.TestCase):
-    def xml(self, *items):
-        return f'<MediaContainer size="{len(items)}">{"".join(items)}</MediaContainer>'.encode()
+class PlexPlaybackTest(unittest.TestCase):
+    def test_plex_playback_does_not_pause_the_queue(self):
+        # playback uses the card's separate decode/encode units (2026-12-12); only gaming and hand runs pause us
+        video = io.BytesIO(b'<MediaContainer><Video title="b"></Video></MediaContainer>')
+        idle = subprocess.CompletedProcess([], 1, stdout="", stderr="")
+        with mock.patch.object(subqueue, "sh", return_value=idle), \
+             mock.patch.object(subqueue, "marker_active", return_value=False), \
+             mock.patch("urllib.request.urlopen", return_value=video), \
+             mock.patch("os.path.exists", return_value=False):
+            self.assertFalse(subqueue.busy())
 
-    def test_music_alone_does_not_count(self):
-        self.assertFalse(subqueue.watching_video(self.xml('<Track title="a"></Track>')))
-
-    def test_video_counts_even_alongside_music(self):
-        self.assertTrue(subqueue.watching_video(self.xml('<Track title="a"></Track>', '<Video title="b"></Video>')))
-
-    def test_nothing_playing(self):
-        self.assertFalse(subqueue.watching_video(self.xml()))
 
 if __name__ == "__main__":
     unittest.main()
