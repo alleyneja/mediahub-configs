@@ -30,11 +30,34 @@ services:
       MEDIA_SERVER_HOME_TYPE: plex
       MEDIA_SERVER_HOME_NAME: Plex
       MEDIA_SERVER_HOME_URL: http://192.168.0.22:32400
+      # Sign in with Authentik (provider/application in stacks/authentik/blueprints/miru.yaml). Local login stays on as a
+      # fallback until Jay switches it off (AUTH_ALLOW_LOCAL_LOGIN=false). Only members of the Authentik group "admin"
+      # (Jay) get in: users in neither OIDC group list are refused. OIDC_CLIENT_SECRET is in .env.
+      OIDC_ENABLED: "true"
+      OIDC_ISSUER_URL: https://auth.lan/application/o/miru/
+      OIDC_CLIENT_ID: miru
+      OIDC_REDIRECT_URI: https://miru.lan/api/v1/auth/oidc/callback
+      OIDC_POST_LOGOUT_REDIRECT_URI: https://miru.lan/login
+      OIDC_DISPLAY_NAME: Authentik
+      OIDC_SCOPES: openid,profile,email
+      OIDC_ADMIN_GROUPS: admin
+      # auth.lan is served with Caddy's internal CA, which Java does not trust. This replaces Java's trust store with
+      # the image's own plus our Caddy root (built on r9 into /srv/docker/miru-trust, see below). Setting
+      # JDK_JAVA_OPTIONS replaces the image defaults, so they are repeated here (copied from image 2.2.1: re-check on upgrade).
+      JDK_JAVA_OPTIONS: >-
+        -XX:+UseCompactObjectHeaders -XX:+UseG1GC -XX:InitialRAMPercentage=10.0 -XX:MaxRAMPercentage=50.0
+        -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=25 -XX:G1PeriodicGCInterval=30000
+        -XX:-G1PeriodicGCInvokesConcurrent -XX:G1PeriodicGCSystemLoadThreshold=0.0 -XX:ReservedCodeCacheSize=48m
+        -XX:MaxDirectMemorySize=48m -XX:+ExitOnOutOfMemoryError
+        -Djavax.net.ssl.trustStore=/trust/cacerts -Djavax.net.ssl.trustStorePassword=changeit
       GUARDRAIL_4K_TRANSCODE_MODE: disabled
       GUARDRAIL_PAUSED_TIMEOUT_MODE: disabled
       GUARDRAIL_CONCURRENT_STREAMS_MODE: disabled
     volumes:
       - /srv/docker/miru:/data
+      # Java trust store = the image's cacerts + Caddy's root (alias mediahub-caddy-root). Rebuild with keytool if the
+      # image's JRE changes or the Caddy root is renewed (root valid to 2036). Public certificates only, no secrets.
+      - /srv/docker/miru-trust:/trust:ro
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,nodev
