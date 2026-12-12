@@ -1,0 +1,51 @@
+# Miru on mediahub-r9: a second Plex stats / watch-history tool, run NEXT TO Tautulli as a one-month trial.
+# Added 2026-12-12. Trial ends around 2027-01-12: keep it or delete the stack and /srv/docker/miru.
+#
+# WHY: Jay was told Miru (github.com/hononeko/miru) might replace Tautulli. It is very new (2.2.1, ten releases in
+# eight days, 11 stars, breaking changes at 2.0, one-way database upgrades), so it runs alongside Tautulli instead of
+# replacing it. Tautulli stays the tool we rely on. Things worth judging: transcode root-cause breakdowns (issue #97),
+# the stale-media report, and whether it stays stable.
+#
+# LOOKS WRONG BUT IS DELIBERATE:
+# - Image pinned to 2.2.1, not :2 (no blanket auto-updates; upgrades are one-way, back up /srv/docker/miru first).
+# - Plex is network_mode host, so Miru reaches it at r9's LAN address 192.168.0.22:32400, like Tautulli does.
+# - No published port: caddy-r9 serves https://miru.lan by container name.
+# - Stream guardrails are explicitly disabled. Miru CAN terminate streams ("enforce" mode); we never want that here.
+# - The Tautulli-compatible API stays off and so do metrics.
+# - Jay-only: it shows every user's IP and viewing history, like Tautulli. Don't share it or expose it outside .lan/tailnet.
+# - /srv/docker/miru must be owned by 10001:10001 (the image's non-root user). Secrets live in the gitignored .env
+#   next to this file (see .env.example). The Plex token is the server's PlexOnlineToken, same one Tautulli uses.
+services:
+  miru:
+    image: ghcr.io/hononeko/miru:2.2.1
+    container_name: miru
+    env_file: .env
+    environment:
+      DB_ENGINE: sqlite
+      SQLITE_PATH: /data/miru.db
+      AUTH_MODE: local
+      MIRU_TRUST_PROXY_HEADERS: "true"
+      UPDATE_CHECK_ENABLED: "false"
+      LOG_LEVEL: INFO
+      MEDIA_SERVER_HOME_TYPE: plex
+      MEDIA_SERVER_HOME_NAME: Plex
+      MEDIA_SERVER_HOME_URL: http://192.168.0.22:32400
+      GUARDRAIL_4K_TRANSCODE_MODE: disabled
+      GUARDRAIL_PAUSED_TIMEOUT_MODE: disabled
+      GUARDRAIL_CONCURRENT_STREAMS_MODE: disabled
+    volumes:
+      - /srv/docker/miru:/data
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - r9_internal
+    restart: unless-stopped
+
+networks:
+  r9_internal:
+    external: true
