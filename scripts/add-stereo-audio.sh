@@ -37,6 +37,7 @@ convert() {
   [ "$channels" = 6 ] && filt="pan=stereo|FL=0.6*c2+0.8*c0+0.4*c4|FR=0.6*c2+0.8*c1+0.4*c5,$filt"
   wait_for_r9 || return 1
   rm -f "$new"
+  local before; before=$(stat -c %s:%Y "$f")
   if ! nice -n 19 ionice -c3 ffmpeg -v error -nostdin -y -i "$f" -map 0:v -map 0:a:0 -map 0:a -map 0:s? -map 0:t? -c copy \
        -c:a:0 aac -b:a:0 192k -ac:a:0 2 -filter:a:0 "$filt" -metadata:s:a:0 title="$TITLE" \
        -disposition:a:0 default -disposition:a:1 0 -f matroska "$new"; then
@@ -52,6 +53,8 @@ convert() {
   mkdir -p "$(dirname "$bk")"
   if [ ! -f "$bk" ]; then cp -p "$f" "$bk" && cmp -s "$f" "$bk" || { rm -f "$new" "$bk"; log "FAIL backup: $f"; return 1; }; fi
   [ "${PAUSE_CLEANING:-0}" = 1 ] && touch "$MARKER"
+  # an *arr upgrade may have replaced the file while ffmpeg ran: never overwrite the newer one
+  [ "$(stat -c %s:%Y "$f")" = "$before" ] || { rm -f "$new" "$bk"; log "FAIL source changed during conversion: $f"; return 1; }
   mv -f "$new" "$f" && log "OK $f (+$(( $(stat -c %s "$f") - $(stat -c %s "$bk") )) bytes)"
 }
 

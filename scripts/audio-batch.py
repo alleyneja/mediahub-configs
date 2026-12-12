@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Add a stereo AAC track to the most-watched part of the library (mediahub-issues #97). Run on production.
+
+  audio-batch.py list    build ~/audio-batch/list.json (top 15 shows by Plex plays, then every played movie)
+  audio-batch.py run     convert them one at a time; safe to stop and start again. `touch ~/audio-batch/PAUSE` stops it.
+
+Each file goes through add-stereo-audio.sh, which keeps a copy of the original until its checks pass; this script
+then deletes that copy (Jay approved rolling deletion on 2026-12-12), and has Plex and Sonarr/Radarr re-read the file.
+"""
+import collections, json, os, re, shutil, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE = os.path.expanduser("~/audio-batch")
+LIST, DONE, PAUSE = f"{STATE}/list.json", f"{STATE}/done.tsv", f"{STATE}/PAUSE"
+BACKUPS = "/mnt/media/downloads/audio-pilot/originals"
+R9 = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "HostKeyAlias=192.168.0.149", "jay@192.168.0.22"]
+MIN_FREE = 500e9
+
+# Runs on r9: the Plex token stays there.
+PLEX = r'''
+import json,re,subprocess,sys,urllib.parse,urllib.request
+p=subprocess.run(["docker","exec","plex","cat","/config/Library/Application Support/Plex Media Server/Preferences.xml"],capture_output=True,text=True,check=True).stdout
+T=re.search(r'PlexOnlineToken="([^"]+)"',p).group(1)
+def call(path,method="GET"):
+    return urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:32400"+path,method=method,headers={"X-Plex-Token":T}),timeout=300).read()
+'''
+
+
+def plex(body, *args):
+    p = subprocess.run(R9 + ["python3", "-"] + [f"'{x}'" for x in args], input=PLEX + body, capture_output=True, text=True, timeout=900)
+    if p.returncode:
+        raise OSError(p.stderr.strip()[-200:])
+    return p.stdout
+
+
+def skip_reason(streams):
+    """None = convert. Anything that could change which LANGUAGE plays by default is left alone and listed."""
+    if not streams:
+        return "no audio track"
+    first = streams[0]
+    if first.get("codec_name") == "aac" and first.get("channels") == 2:
+        return "already stereo AAC first"
+    lang = lambda s: (s.get("tags") or {}).get("language", "und")
+    default = lambda s: (s.get("disposition") or {}).get("default")
+    if any(default(s) for s in streams) and not default(first):
+        return "the default track is not the first one"
+    if lang(first) not in ("eng", "und") and any(lang(s) == "eng" for s in streams):
+        return f"first track is {lang(first)} although an English track exists"
+    return None
+
+
+def arr_key(name):
+    d = subprocess.run(["docker", "inspect", name, "--format", '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}'],
+                       capture_output=True, text=True, check=True).stdout.strip()
+    return re.search(r"<ApiKey>(.*)</ApiKey>", open(f"{d}/config.xml").read()).group(1)
+
+
+def arr(name, path, body=None):
+    port = {"sonarr": 8989, "radarr": 7878}[name]
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v3/{path}", data=json.dumps(body).encode() if body else None,
+                                 headers={"X-Api-Key": arr_key(name), "Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req, timeout=300))
+
+
+def build_list():
+    norm = lambda s: re.sub(r"[^a-z0-9]", "", re.sub(r"\(\d{4}\)", "", s.lower()))
+    hist = ET.fromstring(plex('sys.stdout.write(call("/status/sessions/history/all?X-Plex-Container-Start=0&X-Plex-Container-Size=20000").decode())'))
+    shows, movies = collections.Counter(), collections.Counter()
+    for v in hist:
+        if int(v.get("viewedAt", 0)) < time.time() - 365 * 86400:
+            continue
+        if v.get("type") == "episode" and v.get("grandparentTitle"):
+            shows[norm(v.get("grandparentTitle"))] += 1
+        elif v.get("type") == "movie" and v.get("title"):
+            movies[(norm(v.get("title")), (v.get("originallyAvailableAt") or "")[:4])] += 1
+    local = lambda p: p.replace("/data/", "/mnt/media/", 1)
+    series = {norm(s["title"]): s for s in arr("sonarr", "series")}
+    items = []
+    for name, _ in [x for x in shows.most_common() if x[0] in series][:15]:
+        s = series[name]
+        for f in sorted(arr("sonarr", f"episodefile?seriesId={s['id']}"), key=lambda f: f["path"]):
+            items.append({"app": "sonarr", "id": s["id"], "path": local(f["path"])})
+    library = collections.defaultdict(list)
+    for m in arr("radarr", "movie"):
+        library[norm(m["title"])].append(m)
+    for (name, year), _ in movies.most_common():
+        for m in [m for m in library.get(name, []) if not year or abs(m.get("year", 0) - int(year)) <= 1][:1]:
+            if m.get("movieFile"):
+                items.append({"app": "radarr", "id": m["id"], "path": local(m["movieFile"]["path"])})
+    os.makedirs(STATE, exist_ok=True)
+    json.dump(items, open(LIST, "w"), indent=1)
+    print(f"{len(items)} files listed, {sum(os.path.getsize(i['path']) for i in items if os.path.exists(i['path'])) / 1e12:.2f} TB")
+    print("by type:", dict(collections.Counter(os.path.splitext(i["path"])[1] for i in items)))
+
+
+def playing():
+    return set(plex('print(chr(10).join(p.get("file") or "" for p in __import__("xml.etree.ElementTree").etree.ElementTree.fromstring(call("/status/sessions")).iter("Part")))').splitlines())
+
+
+def plex_reread(path):
+    """Partial scan of the folder, then analyze the item, so Plex does not keep the old stream list."""
+    plex(r'''
+import time,xml.etree.ElementTree as ET
+f=sys.argv[1]; sec,typ=("2",4) if f.startswith("/data/media/tv/") else ("1",1)
+call("/library/sections/%s/refresh?path=%s"%(sec,urllib.parse.quote(f.rsplit("/",1)[0])))
+time.sleep(20)
+for v in ET.fromstring(call("/library/sections/%s/all?type=%d&file=%s"%(sec,typ,urllib.parse.quote(f)))).iter("Video"):
+    call("/library/metadata/%s/analyze"%v.get("ratingKey"),"PUT")
+''', path.replace("/mnt/media/", "/data/media/", 1))
+
+
+def note(path, outcome):
+    with open(DONE, "a") as fh:
+        fh.write(f"{time.strftime('%F %T')}\t{outcome}\t{path}\n")
+    print(f"{outcome}: {path}", flush=True)
+
+
+def run():
+    items = json.load(open(LIST))
+    finished = {l.rstrip("\n").split("\t")[2] for l in open(DONE)} if os.path.exists(DONE) else set()
+    todo = [i for i in items if i["path"] not in finished]
+    print(f"{len(todo)} of {len(items)} files to look at", flush=True)
+    while todo:
+        if os.path.exists(PAUSE):
+            return print("PAUSE file present; stopping", flush=True)
+        if shutil.disk_usage("/mnt/media").free < MIN_FREE:
+            return print("less than 500 GB free; stopping", flush=True)
+        try:
+            busy = playing()
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"cannot ask Plex what is playing ({e}); waiting", flush=True); time.sleep(300); continue
+        item = next((i for i in todo if i["path"].replace("/mnt/media/", "/data/media/", 1) not in busy), None)
+        if item is None:
+            time.sleep(300); continue
+        todo.remove(item)
+        path = item["path"]
+        if not os.path.exists(path):
+            note(path, "SKIP gone"); continue
+        if not path.endswith(".mkv"):
+            note(path, "SKIP not an mkv"); continue
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                                "stream=codec_name,channels:stream_tags=language:stream_disposition=default", "-of", "json", path],
+                               capture_output=True, text=True, timeout=600)
+        if probe.returncode:
+            note(path, "FAIL cannot read"); continue
+        why = skip_reason(json.loads(probe.stdout).get("streams", []))
+        if why:
+            note(path, f"SKIP {why}"); continue
+        subprocess.run([os.path.join(HERE, "add-stereo-audio.sh"), path], stdin=subprocess.DEVNULL, capture_output=True)
+        backup = os.path.join(BACKUPS, os.path.relpath(path, "/mnt/media"))
+        now = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,channels", "-of", "csv=p=0", path],
+                             capture_output=True, text=True, timeout=600).stdout.strip()
+        if now != "aac,2" or not os.path.exists(backup):
+            note(path, "FAIL see ~/logs/add-stereo-audio.log"); continue
+        os.remove(backup)                      # the new file passed the stream-count and length checks before it replaced this
+        note(path, "OK")
+        try:
+            plex_reread(path)
+            arr(item["app"], "command", {"name": "RescanMovie", "movieId": item["id"]} if item["app"] == "radarr"
+                else {"name": "RescanSeries", "seriesId": item["id"]})
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"converted, but Plex/{item['app']} could not be told: {e}", flush=True)
+    print("batch finished", flush=True)
+
+
+if __name__ == "__main__":
+    {"list": build_list, "run": run}[sys.argv[1]]()
