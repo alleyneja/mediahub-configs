@@ -20,6 +20,11 @@ entries:
       sub_mode: hashed_user_id
       issuer_mode: per_provider
       include_claims_in_id_token: true
+      # This authentik version refuses sign-ins unless the provider lists the grant type. A new provider starts with none;
+      # the older providers got the full list from a migration. Miru only needs the authorization-code flow.
+      grant_types:
+        - authorization_code
+        - refresh_token
       redirect_uris:
         - matching_mode: strict
           url: https://miru.lan/api/v1/auth/oidc/callback
