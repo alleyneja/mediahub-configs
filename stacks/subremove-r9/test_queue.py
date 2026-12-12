@@ -51,5 +51,18 @@ class PauseMarker(unittest.TestCase):
         os.utime(self.path, (old, old))
         self.assertFalse(subqueue.marker_active(self.path))
 
+class PlexSessions(unittest.TestCase):
+    def xml(self, *items):
+        return f'<MediaContainer size="{len(items)}">{"".join(items)}</MediaContainer>'.encode()
+
+    def test_music_alone_does_not_count(self):
+        self.assertFalse(subqueue.watching_video(self.xml('<Track title="a"></Track>')))
+
+    def test_video_counts_even_alongside_music(self):
+        self.assertTrue(subqueue.watching_video(self.xml('<Track title="a"></Track>', '<Video title="b"></Video>')))
+
+    def test_nothing_playing(self):
+        self.assertFalse(subqueue.watching_video(self.xml()))
+
 if __name__ == "__main__":
     unittest.main()

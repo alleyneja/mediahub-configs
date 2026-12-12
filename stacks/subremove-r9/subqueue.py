@@ -47,6 +47,11 @@ def sh(cmd, timeout=7200, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
 
 
+def watching_video(sessions_xml):
+    """Plex lists video (movies, episodes, Live TV) as <Video> and music as <Track>. Music needs no graphics card."""
+    return b"<Video " in sessions_xml
+
+
 def busy():
     """True while someone is streaming or gaming, or a hand-started removal is running."""
     if marker_active() or sh(["pgrep", "-f", "^bash run.sh"]).returncode == 0:
@@ -55,7 +60,7 @@ def busy():
                 r'sed -n "s/.*PlexOnlineToken=\"\([^\"]*\)\".*/\1/p" "/config/Library/Application Support/Plex Media Server/Preferences.xml"']).stdout.strip()
     try:
         req = urllib.request.Request("http://127.0.0.1:32400/status/sessions", headers={"X-Plex-Token": token})
-        if re.search(rb'MediaContainer size="[1-9]', urllib.request.urlopen(req, timeout=10).read()):
+        if watching_video(urllib.request.urlopen(req, timeout=10).read()):
             return True
     except OSError:
         pass  # Plex down means nobody is streaming from it
