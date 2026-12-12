@@ -28,3 +28,10 @@ production cron: `*/15 * * * * flock -n /tmp/subremove-import.lock python3 ~/med
 Needs `scripts/subtitle-gate.env` (webhook) and the image `eritpchy/video-subtitle-remover:1.4.0-cuda12.8` (20 GB).
 Check: `tail ~/subremove-queue/queue.log` on r9. Tests: `python3 -m unittest test_queue`.
 Originals stay in the torrent folders, so any episode can be redone: remove its key from `~/subremove-queue/state.json`.
+
+## Steps aside for audio conversion (2026-12-11)
+`subqueue.py` also treats `/mnt/media/downloads/.pause-subremove` as "busy" (ignored if older than 3 h).
+`scripts/add-stereo-audio.sh` (issue #97) creates it while it converts library files, and first waits
+for the episode r9 is cleaning to finish. Why: the UPS (330 W, shared by all five devices) beeped when
+the GPU cleaning and big NAS copies ran together. A marker left by a crashed job expires on its own;
+delete the file by hand to resume sooner. Only checked between episodes, never mid-episode.

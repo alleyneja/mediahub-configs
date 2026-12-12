@@ -34,5 +34,22 @@ class Candidates(unittest.TestCase):
         self.touch("B - S01E001.avi")
         self.assertEqual(self.keys(), [])
 
+class PauseMarker(unittest.TestCase):
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "pause")
+
+    def test_no_marker_means_not_paused(self):
+        self.assertFalse(subqueue.marker_active(self.path))
+
+    def test_fresh_marker_pauses(self):
+        open(self.path, "w").close()
+        self.assertTrue(subqueue.marker_active(self.path))
+
+    def test_stale_marker_is_ignored(self):
+        open(self.path, "w").close()
+        old = time.time() - subqueue.MARKER_MAX_AGE - 60
+        os.utime(self.path, (old, old))
+        self.assertFalse(subqueue.marker_active(self.path))
+
 if __name__ == "__main__":
     unittest.main()

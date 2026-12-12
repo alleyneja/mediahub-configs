@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# add-stereo-audio.sh FILE.mkv...   (run on production; issue #97)
+# Adds a stereo AAC track as the first, default audio track so any device can direct-play the sound.
+# Every other track (video, original audio, subtitles) is copied unchanged. The original file is
+# kept under BACKUPS until Jay says it can go. One file at a time, low priority.
+#
+# While it runs it pauses the telenovela cleaning queue on r9 (marker file on the NAS) and waits for
+# the episode r9 is cleaning to finish, so the GPU and the disks are not busy together (UPS limit).
+set -uo pipefail
+MARKER=/mnt/media/downloads/.pause-subremove
+BACKUPS=/mnt/media/downloads/audio-pilot/originals
+LOG=$HOME/logs/add-stereo-audio.log
+R9=(ssh -o BatchMode=yes -o HostKeyAlias=192.168.0.149 jay@192.168.0.22)
+TITLE="Stereo AAC (compatible)"
+
+log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
+trap 'rm -f "$MARKER"' EXIT
+
+wait_for_r9() {
+  local waited=0
+  touch "$MARKER"
+  while "${R9[@]}" 'pgrep -f "[s]ubqueue.py" >/dev/null || docker ps --format "{{.Names}}" | grep -q "^vsr-"'; do
+    [ $waited -ge 7200 ] && { log "gave up waiting for r9 after 2h"; return 1; }
+    sleep 30; waited=$((waited + 30)); touch "$MARKER"
+  done
+}
+
+convert() {
+  local f=$1 new="$1.new" rel bk first channels
+  first=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,channels -of csv=p=0 "$f") || return 1
+  channels=${first#*,}
+  if [ "$first" = "aac,2" ]; then log "SKIP already aac stereo first: $f"; return 0; fi
+  local filt="volume=4dB,alimiter=limit=0.95"
+  [ "$channels" = 6 ] && filt="pan=stereo|FL=0.6*c2+0.8*c0+0.4*c4|FR=0.6*c2+0.8*c1+0.4*c5,$filt"
+  wait_for_r9 || return 1
+  touch "$MARKER"
+  rm -f "$new"
+  if ! nice -n 19 ionice -c3 ffmpeg -v error -nostdin -y -i "$f" -map 0:v -map 0:a:0 -map 0:a -map 0:s? -map 0:t? -c copy \
+       -c:a:0 aac -b:a:0 192k -ac:a:0 2 -filter:a:0 "$filt" -metadata:s:a:0 title="$TITLE" \
+       -disposition:a:0 default -disposition:a:1 0 -f matroska "$new"; then
+    rm -f "$new"; log "FAIL ffmpeg: $f"; return 1
+  fi
+  local d1 d2 n1 n2
+  d1=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f"); d2=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$new")
+  n1=$(ffprobe -v error -show_entries stream=index -of csv=p=0 "$f" | wc -l); n2=$(ffprobe -v error -show_entries stream=index -of csv=p=0 "$new" | wc -l)
+  if [ "$n2" != $((n1 + 1)) ] || ! awk -v a="$d1" -v b="$d2" 'BEGIN{d=a-b; exit !(d<0.5 && d>-0.5)}'; then
+    rm -f "$new"; log "FAIL check (streams $n1->$n2, seconds $d1->$d2): $f"; return 1
+  fi
+  rel=${f#/mnt/media/}; bk="$BACKUPS/$rel"
+  mkdir -p "$(dirname "$bk")"
+  if [ ! -f "$bk" ]; then cp -p "$f" "$bk" && cmp -s "$f" "$bk" || { rm -f "$new" "$bk"; log "FAIL backup: $f"; return 1; }; fi
+  touch "$MARKER"
+  mv -f "$new" "$f" && log "OK $f (+$(( $(stat -c %s "$f") - $(stat -c %s "$bk") )) bytes)"
+}
+
+for f in "$@"; do convert "$f" || true; done

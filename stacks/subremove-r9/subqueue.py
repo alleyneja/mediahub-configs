@@ -14,6 +14,17 @@ IMAGE = "eritpchy/video-subtitle-remover:1.4.0-cuda12.8"
 FFMPEG = "/vsr/backend/ffmpeg/linux_x64/ffmpeg"
 LAMA = "/vsr/backend/inpaint/lama_inpaint.py"
 MIN_AGE = 600  # seconds a file must be unchanged before it counts as finished
+# Other heavy jobs (scripts/add-stereo-audio.sh) create this file on the NAS while they run, so
+# the graphics card and the disks are never busy at the same time (the UPS beeps when they are).
+PAUSE_MARKER = "/mnt/media/downloads/.pause-subremove"
+MARKER_MAX_AGE = 3 * 3600  # a marker older than this was left by a crashed job and is ignored
+
+
+def marker_active(path=PAUSE_MARKER):
+    try:
+        return time.time() - os.path.getmtime(path) < MARKER_MAX_AGE
+    except OSError:
+        return False
 
 
 def candidates(shows, roots, state):
@@ -38,7 +49,7 @@ def sh(cmd, timeout=7200, **kw):
 
 def busy():
     """True while someone is streaming or gaming, or a hand-started removal is running."""
-    if sh(["pgrep", "-f", "^bash run.sh"]).returncode == 0:
+    if marker_active() or sh(["pgrep", "-f", "^bash run.sh"]).returncode == 0:
         return True
     token = sh(["docker", "exec", "plex", "sh", "-c",
                 r'sed -n "s/.*PlexOnlineToken=\"\([^\"]*\)\".*/\1/p" "/config/Library/Application Support/Plex Media Server/Preferences.xml"']).stdout.strip()
