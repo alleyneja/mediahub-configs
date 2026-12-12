@@ -190,6 +190,10 @@
         href: https://tautulli.lan
         description: Plex watch history & stats (Jay only)
         icon: tautulli.png
+    - Miru:
+        href: https://miru.lan
+        description: Plex stats, one-month trial next to Tautulli (Jay only)
+        icon: mdi-chart-box-outline
 - Personal Cloud:
     - Immich:
         href: https://immich.lan
