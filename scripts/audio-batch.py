@@ -7,7 +7,7 @@
 Each file goes through add-stereo-audio.sh, which keeps a copy of the original until its checks pass; this script
 then deletes that copy (Jay approved rolling deletion on 2026-12-12), and has Plex and Sonarr/Radarr re-read the file.
 """
-import collections, json, os, re, shutil, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
+import collections, json, os, re, shlex, shutil, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.expanduser("~/audio-batch")
@@ -27,7 +27,7 @@ def call(path,method="GET"):
 
 
 def plex(body, *args):
-    p = subprocess.run(R9 + ["python3", "-"] + [f"'{x}'" for x in args], input=PLEX + body, capture_output=True, text=True, timeout=900)
+    p = subprocess.run(R9 + ["python3", "-"] + [shlex.quote(x) for x in args], input=PLEX + body, capture_output=True, text=True, timeout=900)
     if p.returncode:
         raise OSError(p.stderr.strip()[-200:])
     return p.stdout
