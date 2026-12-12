@@ -37,3 +37,11 @@ tautulli.lan {
 	log
 	reverse_proxy tautulli:8181
 }
+
+# Miru (second Plex stats tool, one-month trial next to Tautulli, stacks/miru-r9). Jay-only: shows every user's IPs
+# and viewing history.
+miru.lan {
+	tls internal
+	log
+	reverse_proxy miru:8080
+}
