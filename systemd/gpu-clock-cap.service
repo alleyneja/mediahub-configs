@@ -1,3 +1,4 @@
+# DISABLED on r9 2026-12-12: r9 moved off the UPS to a wall outlet. Re-enable only if it goes back on the UPS.
 [Unit]
 Description=Cap NVIDIA GPU max clock (keeps r9 under the BE600M1 UPS limit)
 After=nvidia-persistenced.service

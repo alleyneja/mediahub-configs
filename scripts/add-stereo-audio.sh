@@ -4,7 +4,7 @@
 # Every other track (video, original audio, subtitles) is copied unchanged. The original file is
 # kept under BACKUPS until Jay says it can go. One file at a time, low priority.
 #
-# While it runs it pauses the telenovela cleaning queue on r9 (marker file on the NAS) and waits for
+# With PAUSE_CLEANING=1 it pauses the telenovela cleaning queue on r9 (marker file on the NAS) and waits for
 # the episode r9 is cleaning to finish, so the GPU and the disks are not busy together (UPS limit).
 set -uo pipefail
 MARKER=/mnt/media/downloads/.pause-subremove
@@ -16,7 +16,10 @@ TITLE="Stereo AAC (compatible)"
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
 trap 'rm -f "$MARKER"' EXIT
 
+# The pause only matters while r9 and this server share the UPS. r9 moved to a wall outlet on 2026-12-12, so it is off
+# by default. If r9 goes back on the UPS, run with PAUSE_CLEANING=1.
 wait_for_r9() {
+  [ "${PAUSE_CLEANING:-0}" = 1 ] || return 0
   local waited=0
   touch "$MARKER"
   while "${R9[@]}" 'pgrep -f "[s]ubqueue.py" >/dev/null || docker ps --format "{{.Names}}" | grep -q "^vsr-"'; do
@@ -33,7 +36,6 @@ convert() {
   local filt="volume=4dB,alimiter=limit=0.95"
   [ "$channels" = 6 ] && filt="pan=stereo|FL=0.6*c2+0.8*c0+0.4*c4|FR=0.6*c2+0.8*c1+0.4*c5,$filt"
   wait_for_r9 || return 1
-  touch "$MARKER"
   rm -f "$new"
   if ! nice -n 19 ionice -c3 ffmpeg -v error -nostdin -y -i "$f" -map 0:v -map 0:a:0 -map 0:a -map 0:s? -map 0:t? -c copy \
        -c:a:0 aac -b:a:0 192k -ac:a:0 2 -filter:a:0 "$filt" -metadata:s:a:0 title="$TITLE" \
@@ -49,7 +51,7 @@ convert() {
   rel=${f#/mnt/media/}; bk="$BACKUPS/$rel"
   mkdir -p "$(dirname "$bk")"
   if [ ! -f "$bk" ]; then cp -p "$f" "$bk" && cmp -s "$f" "$bk" || { rm -f "$new" "$bk"; log "FAIL backup: $f"; return 1; }; fi
-  touch "$MARKER"
+  [ "${PAUSE_CLEANING:-0}" = 1 ] && touch "$MARKER"
   mv -f "$new" "$f" && log "OK $f (+$(( $(stat -c %s "$f") - $(stat -c %s "$bk") )) bytes)"
 }
 
