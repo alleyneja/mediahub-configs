@@ -539,15 +539,25 @@ def _norm(s):
     return re.sub(r"[^a-z0-9]+", "", re.sub(r"\s*\(\d{4}\)\s*$", "", (s or "").lower()))
 
 
-def order_tv_backlog(items, watch, done):
+def order_tv_backlog(items, watch, done, first=()):
     """items: [{"eid","show",...}] in library order; watch: show names, most recently watched first; done: set of keys already handled.
-    Shows Jay watches come first (most recent first), everything else after in library order. A show is never split."""
+    Episodes in `first` (sonarrEpisodeId, a hand-made retry list) come before everything. Then shows Jay watches (most recent
+    first), everything else after in library order."""
     rank = {}
     for i, name in enumerate(watch):
         rank.setdefault(_norm(name), i)
     far = len(rank) + 1
     todo = [x for x in items if f"eid:{x['eid']}" not in done]
-    return sorted(todo, key=lambda x: rank.get(_norm(x["show"]), far))     # stable: library order is kept inside a rank
+    return sorted(todo, key=lambda x: -1 if x["eid"] in first else rank.get(_norm(x["show"]), far))     # stable: library order inside a rank
+
+
+def first_eids():
+    """ROOT/backlog-first.json: a list of sonarrEpisodeIds to look at before the rest. Handled ones simply drop out."""
+    try:
+        with open(os.path.join(ROOT, "backlog-first.json")) as fh:
+            return set(json.load(fh))
+    except (OSError, ValueError):
+        return set()
 
 
 def tv_backlog_items():
@@ -715,7 +725,7 @@ def backlog_lane(st, dry, t_tick):
             tv = _load("replace_tv", "subtitle-replace-tv.py")
             if getattr(tv, "rep", None) is not None:
                 tv.rep.NORMAL_BUDGET_S = BL_HUNT_S
-            ordered = [x for x in order_tv_backlog(tv_backlog_items(), watch_shows(), set(tvb["handled"])) if not r.is_skipped(x["show"])]
+            ordered = [x for x in order_tv_backlog(tv_backlog_items(), watch_shows(), set(tvb["handled"]), first_eids()) if not r.is_skipped(x["show"])]
             work = [{"eid": x["eid"], "path": None, "fp": None, "key": f"eid:{x['eid']}"} for x in ordered[:600]]
             log(f"backlog: {len(ordered)} TV episodes still to look at")
             m1, _ = tv_core(st, "backlog_tv", tvb, tv, work, False, 40, BL_PASS_REPLACE, BL_DAILY_REPLACE, BL_TV_SECONDS)

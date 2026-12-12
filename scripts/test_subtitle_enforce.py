@@ -44,6 +44,12 @@ class T(unittest.TestCase):
         # handled episodes drop out
         self.assertEqual([x["eid"] for x in enf.order_tv_backlog(items, ["Gamma"], {"eid:4", "eid:1"})], [2, 3])
 
+    def test_requested_episodes_go_to_the_front(self):
+        items = [{"eid": 1, "show": "Alpha", "season": 1, "episode": 1}, {"eid": 2, "show": "Beta", "season": 1, "episode": 1},
+                 {"eid": 3, "show": "Gamma", "season": 1, "episode": 1}]
+        self.assertEqual([x["eid"] for x in enf.order_tv_backlog(items, ["Beta"], set(), {3})], [3, 2, 1])
+        self.assertEqual([x["eid"] for x in enf.order_tv_backlog(items, ["Beta"], {"eid:3"}, {3})], [2, 1])   # handled stays done
+
     def test_digest_entry_and_margin(self):
         e = enf.digest_entry("**Subtitle replaced (TV):** Suits S01E01\nHow: whisperai (transcribed from the audio)\nBackup: `x`")
         self.assertEqual((e["kind"], e["title"], e["how"]), ("replaced", "Suits S01E01", "whisperai (transcribed from the audio)"))
