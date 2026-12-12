@@ -10,7 +10,9 @@
 # - Image pinned to 2.2.1, not :2 (no blanket auto-updates; upgrades are one-way, back up /srv/docker/miru first).
 # - Plex is network_mode host, so Miru reaches it at r9's LAN address 192.168.0.22:32400, like Tautulli does.
 # - No published port: caddy-r9 serves https://miru.lan by container name.
-# - Stream guardrails are explicitly disabled. Miru CAN terminate streams ("enforce" mode); we never want that here.
+# - Stream guardrails: ONLY the paused-too-long rule is live (enforce, 45 min, Jay's choice 2026-12-12: he wants to see
+#   stream termination in practice). The 4K-transcode and concurrent-stream rules stay disabled on purpose. Miru has no
+#   per-user exemptions, so this also ends Jay's own and shared users' paused streams.
 # - The Tautulli-compatible API stays off and so do metrics.
 # - Jay-only: it shows every user's IP and viewing history, like Tautulli. Don't share it or expose it outside .lan/tailnet.
 # - /srv/docker/miru must be owned by 10001:10001 (the image's non-root user). Secrets live in the gitignored .env
@@ -51,7 +53,9 @@ services:
         -XX:MaxDirectMemorySize=48m -XX:+ExitOnOutOfMemoryError
         -Djavax.net.ssl.trustStore=/trust/cacerts -Djavax.net.ssl.trustStorePassword=changeit
       GUARDRAIL_4K_TRANSCODE_MODE: disabled
-      GUARDRAIL_PAUSED_TIMEOUT_MODE: disabled
+      GUARDRAIL_PAUSED_TIMEOUT_MODE: enforce
+      GUARDRAIL_PAUSED_TIMEOUT_MINUTES: "45"
+      GUARDRAIL_PAUSED_TIMEOUT_MESSAGE: "This stream was stopped because it was paused for 45 minutes. Press play to start it again."
       GUARDRAIL_CONCURRENT_STREAMS_MODE: disabled
     volumes:
       - /srv/docker/miru:/data
