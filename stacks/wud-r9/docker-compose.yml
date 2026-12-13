@@ -1,0 +1,65 @@
+# WUD (update checker) for mediahub-r9 (issue #24). Its own instance because WUD's compose trigger only works on the
+# local Docker host. Same login as production's (git-ignored .env here). Nothing updates unless clicked.
+# Listed without a button on purpose: SubGen (subtitle jobs depend on it), immich-machine-learning (must match production Immich), Alloy (kept matched across the fleet), Pterodactyl game servers (managed by Pterodactyl).
+services:
+  wud:
+    image: getwud/wud:9.10.1
+    container_name: wud
+    environment:
+      TZ: America/Chicago
+      WUD_AUTH_ADMIN_USER: ${WUD_AUTH_ADMIN_USER}
+      WUD_AUTH_ADMIN_PASSWORD: ${WUD_AUTH_ADMIN_PASSWORD}
+      WUD_WATCHER_LOCAL_CRON: "0 9 * * *"
+      WUD_WATCHER_LOCAL_WATCHALL: "true"
+      WUD_LOG_LEVEL: info
+      WUD_TRIGGER_DOCKERCOMPOSE_PLEX_FILE: /home/jay/mediahub-configs/stacks/plex-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_PLEX_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_PLEX_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_PLEX_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_TAUTULLI_FILE: /home/jay/mediahub-configs/stacks/tautulli-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_TAUTULLI_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_TAUTULLI_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_TAUTULLI_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_MIRU_FILE: /home/jay/mediahub-configs/stacks/miru-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_MIRU_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_MIRU_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_MIRU_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_STIRLINGPDF_FILE: /home/jay/mediahub-configs/stacks/stirling-pdf-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_STIRLINGPDF_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_STIRLINGPDF_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_STIRLINGPDF_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_GRAFANA_FILE: /home/jay/mediahub-configs/stacks/loki-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_GRAFANA_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_GRAFANA_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_GRAFANA_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_LOKI_FILE: /home/jay/mediahub-configs/stacks/loki-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_LOKI_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_LOKI_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_LOKI_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_EBOOK2AUDIOBOOK_FILE: /home/jay/mediahub-configs/stacks/ebook2audiobook-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_EBOOK2AUDIOBOOK_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_EBOOK2AUDIOBOOK_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_EBOOK2AUDIOBOOK_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_CADDYR9_FILE: /home/jay/mediahub-configs/stacks/caddy-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_CADDYR9_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_CADDYR9_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_CADDYR9_BACKUP: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Whole stack directories at their real host path, so edits and .back files land on the host.
+      - /home/jay/mediahub-configs/stacks/plex-r9:/home/jay/mediahub-configs/stacks/plex-r9
+      - /home/jay/mediahub-configs/stacks/tautulli-r9:/home/jay/mediahub-configs/stacks/tautulli-r9
+      - /home/jay/mediahub-configs/stacks/miru-r9:/home/jay/mediahub-configs/stacks/miru-r9
+      - /home/jay/mediahub-configs/stacks/stirling-pdf-r9:/home/jay/mediahub-configs/stacks/stirling-pdf-r9
+      - /home/jay/mediahub-configs/stacks/loki-r9:/home/jay/mediahub-configs/stacks/loki-r9
+      - /home/jay/mediahub-configs/stacks/ebook2audiobook-r9:/home/jay/mediahub-configs/stacks/ebook2audiobook-r9
+      - /home/jay/mediahub-configs/stacks/caddy-r9:/home/jay/mediahub-configs/stacks/caddy-r9
+      - /srv/docker/wud:/store
+    ports:
+      - "100.121.244.45:3010:3000"   # tailnet only: caddy and Homepage on production reach it here
+    networks:
+      - r9_internal
+    restart: unless-stopped
+networks:
+  r9_internal:
+    external: true

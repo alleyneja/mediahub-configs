@@ -1,0 +1,35 @@
+# WUD (update checker) for mediahub-x51 (issue #24). Its own instance because WUD's compose trigger only works on the
+# local Docker host. Same login as production's (git-ignored .env here). Nothing updates unless clicked.
+# Listed without a button on purpose: AdGuard (replica, must match production's version), Alloy (kept matched across the fleet).
+services:
+  wud:
+    image: getwud/wud:9.10.1
+    container_name: wud
+    environment:
+      TZ: America/Chicago
+      WUD_AUTH_ADMIN_USER: ${WUD_AUTH_ADMIN_USER}
+      WUD_AUTH_ADMIN_PASSWORD: ${WUD_AUTH_ADMIN_PASSWORD}
+      WUD_WATCHER_LOCAL_CRON: "0 9 * * *"
+      WUD_WATCHER_LOCAL_WATCHALL: "true"
+      WUD_LOG_LEVEL: info
+      WUD_TRIGGER_DOCKERCOMPOSE_NETDATA_FILE: /home/jay/mediahub-configs/stacks/monitoring-x51/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_NETDATA_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_NETDATA_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_NETDATA_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_GLANCES_FILE: /home/jay/mediahub-configs/stacks/monitoring-x51/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_GLANCES_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_GLANCES_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_GLANCES_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_MOSQUITTO_FILE: /home/jay/mediahub-configs/stacks/mosquitto-x51/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_MOSQUITTO_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_MOSQUITTO_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_MOSQUITTO_BACKUP: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Whole stack directories at their real host path, so edits and .back files land on the host.
+      - /home/jay/mediahub-configs/stacks/monitoring-x51:/home/jay/mediahub-configs/stacks/monitoring-x51
+      - /home/jay/mediahub-configs/stacks/mosquitto-x51:/home/jay/mediahub-configs/stacks/mosquitto-x51
+      - /srv/docker/wud:/store
+    ports:
+      - "100.124.234.117:3010:3000"   # tailnet only: caddy and Homepage on production reach it here
+    restart: unless-stopped
