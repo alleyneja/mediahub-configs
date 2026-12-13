@@ -5,6 +5,9 @@ services:
   caddy-r9:
     image: caddy:2
     container_name: caddy-r9
+    labels:
+      - wud.tag.include=^2(\.\d+)*$$
+      - wud.trigger.include=dockercompose.caddyr9
     restart: unless-stopped
     ports:
       - "100.121.244.45:443:443"

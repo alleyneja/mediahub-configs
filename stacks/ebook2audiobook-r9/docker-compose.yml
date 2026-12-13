@@ -21,6 +21,8 @@ services:
   ebook2audiobook:
     image: athomasson2/ebook2audiobook:v26.12.1-cu132
     container_name: ebook2audiobook
+    labels:
+      - wud.trigger.include=dockercompose.ebook2audiobook
     working_dir: /app
     # scripts/start.sh sets our defaults (CUDA, Kokoro, voice) then runs upstream's
     # `ebook2audiobook.command --script_mode full_docker`. See the script for why.

@@ -5,6 +5,8 @@ services:
   mosquitto:
     image: eclipse-mosquitto:2
     container_name: mosquitto
+    labels:
+      - wud.trigger.include=dockercompose.mosquitto
     volumes:
       - /srv/docker/mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - /srv/docker/mosquitto/data:/mosquitto/data

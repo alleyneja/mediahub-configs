@@ -21,6 +21,8 @@ services:
   miru:
     image: ghcr.io/hononeko/miru:2.2.1
     container_name: miru
+    labels:
+      - wud.trigger.include=dockercompose.miru
     env_file: .env
     environment:
       DB_ENGINE: sqlite

@@ -17,6 +17,8 @@ services:
     # Pinned, like every image on this fleet (no blanket auto-updates). v2.19.1 released 2026-11-10.
     image: tautulli/tautulli:v2.19.1
     container_name: tautulli
+    labels:
+      - wud.trigger.include=dockercompose.tautulli
     environment:
       - PUID=1000
       - PGID=1000

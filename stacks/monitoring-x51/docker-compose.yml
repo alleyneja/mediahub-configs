@@ -6,6 +6,9 @@ services:
   netdata:
     image: netdata/netdata:latest
     container_name: netdata
+    labels:
+      - wud.trigger.include=dockercompose.netdata
+      - wud.watch.digest=true
     hostname: mediahub-x51
     restart: unless-stopped
     pid: host
@@ -28,6 +31,9 @@ services:
   glances:
     image: nicolargo/glances:latest
     container_name: glances
+    labels:
+      - wud.trigger.include=dockercompose.glances
+      - wud.watch.digest=true
     restart: unless-stopped
     pid: host
     privileged: true
