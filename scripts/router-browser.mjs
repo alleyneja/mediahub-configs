@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // Open the home router (ARRIS SBG8300) in a headless browser. Read-only: it never submits a settings form.
+// Saving on the router needs a CAPTCHA, so changes are made by a person.
 // The router uses a certificate from ARRIS's own CA, so we trust exactly its public key and nothing else.
 // Usage: bun scripts/router-browser.mjs <outdir>
 //   Saves a screenshot and the list of links/fields for the page reached. Login comes from ~/.router.env
@@ -25,7 +26,33 @@ const dump = async (name) => {
 try {
   await page.goto("https://192.168.0.1/", { waitUntil: "networkidle", timeout: 30000 });
   await dump("login");
-  if (!env.ROUTER_PASSWORD) console.log("No login in ~/.router.env: stopping at the login page.");
+  if (!env.ROUTER_PASSWORD) {
+    console.log("No login in ~/.router.env: stopping at the login page.");
+  } else {
+    // The router claims every modern browser is "unsupported" and covers the page with a notice.
+    const close = page.locator("#unsupported_browser_button");
+    if (await close.isVisible()) await close.click();
+    await page.fill("input[name=username]", env.ROUTER_USER ?? "");
+    await page.fill("input[name=password]", env.ROUTER_PASSWORD);
+    await Promise.all([page.waitForLoadState("networkidle"), page.click("input[type=submit]")]);
+    await page.waitForTimeout(5000);
+    // Only one session is allowed. If one is open the router asks whether to end it.
+    const takeover = page.locator("#popup_ok");
+    if (await takeover.isVisible().catch(() => false)) { await takeover.click(); await page.waitForTimeout(8000); }
+    await dump("after-login");
+    console.log("PAGE TEXT:", (await page.innerText("body")).replace(/\n+/g, " / ").slice(0, 900));
+    // Further pages can be named on the command line; they are only opened and read.
+    for (const path of process.argv.slice(3)) {
+      // The router rejects pages opened without a referrer ("Please Login First"), so navigate like a click.
+      await page.evaluate((p) => { location.href = p; }, path);
+      await page.waitForTimeout(6000);
+      await page.waitForTimeout(2000);
+      await dump(path.replace(/\W+/g, "-"));
+      console.log("PAGE TEXT:", (await page.innerText("body")).replace(/\n+/g, " / ").slice(0, 1800));
+    }
+  }
 } finally {
+  // Log out so the next run (or a person) is not blocked by a leftover session.
+  await page.locator("#logout").click({ timeout: 3000 }).then(() => page.waitForTimeout(1000)).catch(() => {});
   await browser.close();
 }
