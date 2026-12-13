@@ -45,3 +45,9 @@ miru.lan {
 	log
 	reverse_proxy miru:8080
 }
+
+# WUD update checker for r9 (issue #24).
+wud-r9.lan {
+	tls internal
+	reverse_proxy wud:3000
+}

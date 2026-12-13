@@ -348,3 +348,9 @@ metube.lan {
     tls internal
     reverse_proxy metube:8081
 }
+
+# WUD update checker for x51 (issue #24). x51 has no Caddy, so this proxies to its tailnet address.
+wud-x51.lan {
+    tls internal
+    reverse_proxy 100.124.234.117:3010
+}
