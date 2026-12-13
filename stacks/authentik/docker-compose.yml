@@ -46,8 +46,8 @@ services:
       # self-serve tracking like every other WUD-watched container: no
       # wud.tag.include, AUTO stays false so nothing applies without a
       # manual click in wud.lan. authentik-worker below shares this image
-      # tag and is NOT opted into the trigger -- sync it by hand after
-      # clicking Run on the server, same as nextcloud-cron.
+      # tag and has its own button: click Run on the server, then on the
+      # worker (WUD only rewrites and recreates the service that was clicked).
       - wud.trigger.include=dockercompose.authentik
     depends_on:
       authentik-postgres:
@@ -80,6 +80,9 @@ services:
     image: ghcr.io/goauthentik/server:2026.8.2
     container_name: authentik-worker
     command: worker
+    labels:
+      # Same manual trigger as the server, so both halves can be updated from WUD.
+      - wud.trigger.include=dockercompose.authentik
     depends_on:
       authentik-postgres:
         condition: service_healthy
