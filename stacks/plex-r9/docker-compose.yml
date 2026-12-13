@@ -10,6 +10,9 @@ services:
   plex:
     image: lscr.io/linuxserver/plex:latest
     container_name: plex
+    labels:
+      - wud.trigger.include=dockercompose.plex
+      - wud.watch.digest=true
     cpus: "4"
     # Host networking, same reason as production: Plex must advertise the real LAN IP.
     network_mode: host
