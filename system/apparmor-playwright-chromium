@@ -1,0 +1,9 @@
+# Lets the headless browser used for router/web checks keep its sandbox on.
+# Ubuntu 23.10+ blocks unprivileged user namespaces unless a program has a profile like this.
+# Install: sudo cp to /etc/apparmor.d/playwright-chromium && sudo apparmor_parser -r /etc/apparmor.d/playwright-chromium
+abi <abi/4.0>,
+include <tunables/global>
+
+profile playwright-chromium /home/*/.cache/ms-playwright/chromium*/*/{chrome,chrome-headless-shell,headless_shell} flags=(unconfined) {
+  userns,
+}
