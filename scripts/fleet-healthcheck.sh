@@ -47,7 +47,9 @@ case "$HOST" in
     ENDPOINTS=("Plex|http://127.0.0.1:32400/identity" "subgen (tailnet-only)|http://100.121.244.45:9000/" "Immich ML (tailnet-only, used by production Immich)|http://100.121.244.45:3003/ping") ;;
   mediahub-staging|mediahub-x51)
     MOUNTS=(); LOOKUPCACHE_MOUNT=""
-    ENDPOINTS=("Home Assistant (tailnet-only)|http://100.124.234.117:8123/") ;;
+    # Home Assistant and Frigate are stopped on purpose until there are cameras (Jay, 2026-12-14). When they come back,
+    # add "Home Assistant (tailnet-only)|http://100.124.234.117:8123/" here and make them start after Tailscale is up.
+    ENDPOINTS=() ;;
   *) MOUNTS=(); LOOKUPCACHE_MOUNT=""; ENDPOINTS=() ;;
 esac
 
