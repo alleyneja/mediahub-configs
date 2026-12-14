@@ -39,7 +39,7 @@ Scripts live in `scripts/` unless a path is given. Per-host logs: `~/logs/` (out
 | `issues-report.sh` | prod | monthly | tracker age/volume report | #service-outages | |
 | `check-fleet-identity.sh` | prod | monthly | PUID/PGID drift in compose files | log only | |
 | `fleet-inventory.sh` | prod | daily 07:30 | OS/kernel/Docker/container versions -> **private** issues repo | git history | |
-| `homelab-drift` (trial, alleyneja/homelab-drift @ 34f8391; issue #103) | x51 (scans x51 only) | every 15 min (systemd timer) | containers, ports, cron, systemd, mounts, Tailscale; alerts OFF | git history in `/var/lib/homelab-drift/repo` on x51 | README in the fork; remove with `scripts/uninstall.sh --purge` and `scripts/install-host.sh --remove` |
+| `homelab-drift` (trial, alleyneja/homelab-drift @ 34f8391; issue #103) | runs on x51; scans x51, i7, r9 over SSH (`drift` user, read-only gate) | every 15 min (systemd timer) | containers, ports, cron, systemd, mounts, Tailscale; alerts OFF | git history in `/var/lib/homelab-drift/repo` on x51 | README in the fork; remove with `scripts/uninstall.sh --purge` and `scripts/install-host.sh --remove` on each scanned machine |
 | `nextcloud-save-watch.py` | prod | **systemd service**, always on | Nextcloud DAV save failures (403s invisible to nextcloud.log) | `~/logs/nextcloud-save-watch*.log` | #12 (closed); see section D |
 | `plex-epg-healthcheck.sh` | r9 (root `@reboot`; disabled on prod) | boot | stale Plex EPG state | log | `docs/` Plex Live TV |
 | WUD, Glances | prod | continuous | image-update visibility, host stats | Homepage tiles | |
