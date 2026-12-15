@@ -62,3 +62,50 @@ Trigger is low throughput — newshosting connections are capped at 4 (see SABnz
 burst-download mitigation), so a large queue produces very long ETAs. The profile
 fix above should reduce queue size and therefore ETA length, but the underlying
 parsing bug remains in 4.0.17. Candidate fix: bump Sonarr to 4.0.19.
+
+## 2026-12-15 — reject German-dub releases (`German DL`) on profile 1
+
+**Symptom:** Crime in Progress S01 episodes 1, 2, 3, 5, 6 and 8 were imported from
+`...Verbrechen.in.Echtzeit.S01Exx.GERMAN.DL.DOKU.1080p.WEB.H264-SYNERGiE`. The
+audio is English (German + English tracks) but the on-screen text (location cards,
+the "police codes decoded" notice) is burned into the video in German. No setting
+inside the file can fix that. The six episodes were replaced by hand with the
+`HULU.WEB-DL...-RAWR` releases (old files are in the Sonarr recycle bin, see
+`arr-recycle-bin.md`).
+
+**Cause:** Sonarr's `Language: English` format matches any release carrying an
+English audio track, so a German master with an English dub scored the same as a
+native English one. Nothing penalised it.
+
+**Change (via API, no repo file holds it):**
+
+- New custom format `German DL (German on-screen text)`, id 11, one required release-title
+  condition: `(?i)\bGERMAN\b.*(?<![-\w])(DL|DUBBED|ML)(?![-\w])`
+- Score `-1000` on profile 1 (Streaming Minimums) only. The profile minimum is 100,
+  so these releases are now rejected outright ("below Series profile minimum").
+
+**Looks wrong but is deliberate:**
+
+- The `(?<![-\w])` guard stops `WEB-DL` from matching. A title like
+  `The.German.Doctor.1080p.WEB-DL` must not be penalised. Do not simplify the regex.
+- Profile 4 (Anime) is intentionally left alone. Do not copy the score there without
+  checking German-sourced anime.
+- It is a hard block, not a preference. Manual grabs from interactive search still work
+  (Sonarr only warns), so a show that exists only as a German DL release can still be
+  added by hand.
+- It does not touch existing files. Upgrades are off (`arr-upgrade-policy.md`), and
+  about 19 shows in the library already hold German DL files (Outlander, Loki,
+  The Last of Us, etc.). They were left as they are because scripted shows rarely burn
+  in German text. Only documentaries and reality shows are likely to.
+- *Dark* is German-original, and this rule would reject its German releases. Sonarr
+  custom formats cannot be scoped per series. The show has ended and the files are
+  already in the library, so this was accepted. If another German-original show is
+  added, remove the score from profile 1 or give that show its own profile.
+
+**Verify:** Settings > Profiles > Streaming Minimums shows the format at -1000. An
+interactive search for any episode of Crime in Progress S01 lists the `GERMAN.DL`
+release as rejected with score -900.
+
+**Recover if lost:** recreate the custom format with the regex above and set its score
+to -1000 on profile 1. Sonarr keeps this in `sonarr.db`, which is part of the
+nightly config backup.
