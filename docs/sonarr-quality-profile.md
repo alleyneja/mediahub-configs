@@ -109,3 +109,36 @@ release as rejected with score -900.
 **Recover if lost:** recreate the custom format with the regex above and set its score
 to -1000 on profile 1. Sonarr keeps this in `sonarr.db`, which is part of the
 nightly config backup.
+
+## 2026-12-15 (later) — profile 1 now allows SDTV, DVD and HDTV-720p
+
+**Why:** Jay added Cops, 24 Hours in Police Custody, Live PD, The First 48 and
+Alaska State Troopers (seasons 1-3 only). The cable-era ones mostly exist as SDTV, DVD
+or 720p HDTV rips, which the 1080p-only profile rejected, so searches grabbed nothing.
+Jay chose to widen the existing profile instead of making a second one: "I don't think
+that's the end of the world, especially if it would grab the better content when
+available."
+
+**Change:** `SDTV`, `DVD` and `HDTV-720p` set to allowed on profile 1. Cutoff is still
+WEB 1080p and upgrades are still off ([arr-upgrade-policy.md](arr-upgrade-policy.md)),
+so Sonarr picks the best allowed quality at search time and never replaces it later.
+Side effect: any monitored missing episode in the other ~200 series may now be
+filled with an SD or 720p copy if that is all that exists.
+
+**Wrong-show matches found the same day (do not remove the second custom format):**
+
+- The First 48: a search grabbed `After.the.First.48...1080p.WEB` (a different spin-off
+  show) for episodes of The First 48. Sonarr matched it through a title alias.
+- Cops (1989): ten `Cops.S01Exx.<story title>.DVDRip.ENG.X264.AAC` releases imported
+  by season/episode number only. They were 22-minute episodes of the 1988 *C.O.P.S.*
+  cartoon ("The Baffling Bugman", "The Crime Circus"). Deleted, blocklisted.
+  `Cops.2025.S02Exx` is the 2025 relaunch, not season 2 of the 1989 series.
+- New custom format `Wrong show (After the First 48 / Cops 2025)`, id 12, regex
+  `(?i)\bAfter[.\s_-]the[.\s_-]First[.\s_-]48\b|\bCops[.\s_-]2025\b`, scored `-1000` on
+  profile 1. Blocklisting alone did not work, since the same release appears on several
+  indexers and each copy is a separate blocklist entry.
+
+**Check after adding any old cable show:** compare episode runtime and title against
+the file. A release that matches only by season/episode number can be a different
+show with the same name (the Cops cartoon had a 22-minute runtime where the reality
+show is about 45).
