@@ -48,11 +48,17 @@ SOURCES=(
   /mnt/media/arcade/backups/r9-saves
   /srv/docker/caddy/data/caddy/pki/authorities/local
   /home/jay/.ssh
+  /home/jay/rebuild-staging   # settings, databases and .env files from i7, r9, x51 (scripts/rebuild-collect.py, #103)
 )
 
 log() { echo "[$(date '+%F %T')] $*" >> "$LOG"; }
 mkdir -p "$(dirname "$LOG")"
 log "start"
+
+# Refresh the rebuild files first. A partial collection must not stop the backup: upload what there is, then report down.
+collect=ok
+if "$HERE/rebuild-collect.py" >> "$LOG" 2>&1; then log "rebuild files collected"
+else collect=failed; log "WARNING: rebuild-collect.py reported problems (see above)"; fi
 
 present=()
 for s in "${SOURCES[@]}"; do
@@ -68,6 +74,7 @@ heartbeat() {  # $1 = up|down, $2 = message
 if run_restic backup "${present[@]}" --tag "$SNAP_NAME" >> "$LOG" 2>&1; then
   log "backup ok"
   run_restic forget --keep-daily "$KEEP_DAILY" --keep-monthly "$KEEP_MONTHLY" --prune >> "$LOG" 2>&1
+  if [ "$collect" = failed ]; then heartbeat down rebuild_collect_failed; log "done: backup ok, collection FAILED"; exit 1; fi
   heartbeat up
   log "done: ok"
   exit 0

@@ -107,3 +107,21 @@ What the two days of `unauthorized_client` / `invalid_client` actually were (mos
 | B-Q2 | Second NAS drive for real redundancy? | Costs money; see `fleet-architecture.md` §NAS finding under D11. Deferred per B4. |
 | B-Q3 | The media library and Plex's history (replaceable but painful) -- any backup at all? | Not addressed yet; B1's second tier. |
 | B-Q4 | Restore drill: has anyone actually restored a full Vaultwarden vault from one of these snapshots, not just diffed files? | The test above proved file-level restore; a real Vaultwarden-app-level restore drill is different and not yet done. |
+
+## Rebuild files (added 2026-12-14, mediahub-issues #103)
+
+`scripts/rebuild-collect.py` runs at the start of the nightly off-site job and writes `~/rebuild-staging/{i7,r9,x51}.tar`
+(mode 700, plain-text secrets, never in git), which restic then encrypts to Drive. It holds `.env`/password files,
+system settings, the newest app-made backups (*arr, Threadfin, Tautulli, Plex's own dated databases), dumps of the
+Pterodactyl panel and Mealie databases, Uptime Kuma, other small app settings and the Minecraft servers. The script
+header lists the rules; its `HOSTS` table is the list of contents. **Add new apps there.**
+
+First run: 3.4 GB uncompressed, about 1.5 GB added on Drive (5.1 GiB of 15 free afterwards). Restored from Drive the
+same day: all three tars identical, SQLite/zip/gzip contents passed their checks, both Plex databases passed
+`Plex SQLite ... quick_check` on the originals with matching hashes.
+
+**Restore:** `restic restore latest --include /home/jay/rebuild-staging --target <dir>`, then `tar -xf <host>.tar`.
+It needs the repository password from Keychain or paper; the copy inside the tar is no help if the machine is gone.
+
+**Not included:** rreading-glasses database, ebook2audiobook working data, Scanopy database, the media and ebook libraries.
+**Not yet proven:** an actual rebuild from these files.
