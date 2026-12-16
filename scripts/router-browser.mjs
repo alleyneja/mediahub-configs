@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Open the home router (ARRIS SBG8300) in a headless browser. Read-only: it never submits a settings form.
+// Open the ARRIS SBG8300 (a modem in bridge mode since 2026-12-16; the router is the Flint 2) in a headless browser. Read-only: it never submits a settings form.
 // Saving on the router needs a CAPTCHA, so changes are made by a person.
 // The router uses a certificate from ARRIS's own CA, so we trust exactly its public key and nothing else.
 // Usage: bun scripts/router-browser.mjs <outdir>
@@ -24,7 +24,7 @@ const dump = async (name) => {
   console.log(`== ${name}: ${page.url()}\n${items.join("\n")}`);
 };
 try {
-  await page.goto("https://192.168.0.1/", { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto("https://192.168.100.1/", { waitUntil: "networkidle", timeout: 30000 });
   await dump("login");
   if (!env.ROUTER_PASSWORD) {
     console.log("No login in ~/.router.env: stopping at the login page.");

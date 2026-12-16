@@ -120,6 +120,9 @@ First run: 3.4 GB uncompressed, about 1.5 GB added on Drive (5.1 GiB of 15 free 
 same day: all three tars identical, SQLite/zip/gzip contents passed their checks, both Plex databases passed
 `Plex SQLite ... quick_check` on the originals with matching hashes.
 
+It also saves the router's settings as `flint.tar.gz` (added 2026-12-16, #102; restore from the Flint admin page or
+`sysupgrade -r`).
+
 **Restore:** `restic restore latest --include /home/jay/rebuild-staging --target <dir>`, then `tar -xf <host>.tar`.
 It needs the repository password from Keychain or paper; the copy inside the tar is no help if the machine is gone.
 

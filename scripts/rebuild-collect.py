@@ -177,6 +177,28 @@ def emit(host):
     return 1 if problems else 0
 
 
+def collect_flint():
+    """Settings backup of the router (GL.iNet Flint 2, mediahub-issues #102). Holds Wi-Fi and admin secrets."""
+    cmd = ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "HostKeyAlias=192.168.8.1",
+           "-i", HOME + "/.ssh/flint2_ed25519", "root@192.168.0.1", "sysupgrade -b -"]
+    final = f"{STAGING}/flint.tar.gz"
+    try:
+        out = subprocess.run(cmd, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        out = None
+    if out is not None and out.returncode == 0:
+        part = final + ".part"
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(out.stdout)
+        if tarfile.is_tarfile(part):
+            os.replace(part, final)
+            print(f"flint: {os.path.getsize(final) / 1e3:.0f} kB")
+            return 0
+        os.remove(part)
+    warn("flint: settings backup failed; keeping the previous one if there is one")
+    return 1
+
+
 def collect():
     os.makedirs(STAGING, mode=0o700, exist_ok=True)
     os.chmod(STAGING, 0o700)
@@ -200,6 +222,7 @@ def collect():
             os.remove(part)
             warn(f"{host}: collection failed (exit {rc}); keeping the previous tar if there is one")
         failed = failed or rc != 0
+    failed = collect_flint() != 0 or failed
     return 1 if failed else 0
 
 

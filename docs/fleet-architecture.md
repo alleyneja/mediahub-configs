@@ -60,7 +60,7 @@ Recorded so they are not re-litigated:
 
 | Address | Host | Notes |
 |---|---|---|
-| `192.168.0.1` | Router (Arris SBG8300) | Hands out DHCP; DNS list it gives clients: AdGuard `.21`, then `1.1.1.1` |
+| `192.168.0.1` | Router (GL.iNet Flint 2, since 2026-12-16) | Hands out DHCP; DNS list it gives clients: AdGuard `.21`, then the x51 replica `.20`. The ARRIS SBG8300 is modem only (bridge mode, status page `192.168.100.1`). See `docs/runbooks/router-flint2.md` |
 | `192.168.0.20` | `mediahub-x51` (was `mediahub-staging` until 2026-10-24) | Being retired |
 | `192.168.0.21` | `mediahub-i7` (was `mediahub-production`) | AdGuard DNS for the whole network. Do not change without changing the router's DNS setting first |
 | `192.168.0.22` | `mediahub-r9` | Moved here from `.149` on 2026-09-21 |

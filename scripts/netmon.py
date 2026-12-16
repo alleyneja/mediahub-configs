@@ -21,7 +21,7 @@ Logs hold the public IP, so they live outside the repo (the repo is public). Std
 import csv, datetime, fcntl, http.cookiejar, json, os, re, signal, ssl, statistics, subprocess, sys, time
 import urllib.error, urllib.request
 
-MODEM_URL = 'https://192.168.0.1'           # ARRIS SBG8300 gateway; login is a JSON PUT, DOCSIS tables are embedded in wan.php
+MODEM_URL = 'https://192.168.100.1'         # ARRIS SBG8300 in bridge mode since 2026-12-16 (192.168.0.1 is now the Flint 2); login is a JSON PUT, DOCSIS tables are embedded in wan.php
 MODEM_ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'modem.env')   # MODEM_USER (SURFboard email), MODEM_PASS; gitignored
 LOG_DIR = os.path.expanduser('~/logs/netmon')
 CSV_PATH, JSONL_PATH = f'{LOG_DIR}/netmon.csv', f'{LOG_DIR}/netmon.jsonl'

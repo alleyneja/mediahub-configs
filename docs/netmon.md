@@ -9,7 +9,8 @@ that server", so this logs the connection continuously.
 - Idle latency, jitter and packet loss to the gateway (192.168.0.1), 1.1.1.1 and 8.8.8.8 (20 pings each).
 - What Plex is serving, read from r9 over SSH: sessions, remote sessions, transcodes, **burned-in subtitles**, WAN kbps.
 - What this host's downloaders are doing (gluetun/qBittorrent and SABnzbd rx/tx kbps), so a slow test can be blamed on them.
-- **Modem signal (added 2026-10-03):** logs into the SBG8300 and records downstream SNR/power per run (min/avg/max over 31
+- **Modem signal (added 2026-10-03; at `192.168.100.1` since the SBG8300 went to bridge mode on 2026-12-16, so the
+  `192.168.0.1` gateway ping above is now the Flint 2):** logs into the SBG8300 and records downstream SNR/power per run (min/avg/max over 31
   channels), OFDM RxMER, upstream power, how many upstream channels fell back below 64QAM, and the correctable /
   uncorrectable codeword **delta since the previous run** (a counter that goes down is logged as `m_reset`, i.e. the modem
   rebooted or resynced). Per-channel detail goes to `netmon.jsonl`.

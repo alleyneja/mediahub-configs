@@ -1,6 +1,10 @@
 # Network Architecture
 
 **Status:** approved 2026-08-22
+**Changed 2026-12-16:** a GL.iNet Flint 2 is now the router, firewall, switch and Wi-Fi; the ARRIS SBG8300 is a
+bridged modem. Sections below that describe the ARRIS doing those jobs (including the IPv6 DNS bypass) are history.
+Current setup: `docs/runbooks/router-flint2.md`.
+
 **Purpose:** record *why* the network is shaped the way it is, so future changes are
 corrections to a single document rather than fresh guesses.
 

@@ -39,7 +39,7 @@ upstream failed, so each layer had a single point of failure.
 | Uptime Kuma `dns:` | AdGuard only | AdGuard, `1.1.1.1` (commit 71faba8) |
 | Tailscale global nameservers | `100.104.43.6` only | `100.104.43.6`, x51 `100.124.234.117`, then AdGuard public DNS `94.140.14.14`, `94.140.15.15` and IPv6 `2a10:50c0::ad1:ff`, `::ad2:ff` (admin console, not in repo). **Originally Cloudflare `1.1.1.1`/`1.0.0.1` + IPv6; replaced 2026-09-28, see "Ad leak" below** |
 | AdGuard `upstream_timeout` | 10s (stalled lookup answered after 30s = 3 tries) | 3s (stalled lookup answered after ~9s) |
-| Home Wi-Fi (router DHCP) | AdGuard, `1.1.1.1` | unchanged, already had a backup |
+| Home Wi-Fi (router DHCP) | AdGuard, `1.1.1.1` | unchanged, already had a backup. **Since 2026-12-16 (Flint 2 router): AdGuard `.21`, then the x51 replica `.20`** |
 
 Primary path is unchanged: AdGuard -> Quad9 over HTTPS, so ISP lookups stay hidden while
 everything is healthy. Fallback traffic is cleartext by design (D-R2).

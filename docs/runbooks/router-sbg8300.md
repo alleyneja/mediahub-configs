@@ -1,4 +1,7 @@
-# Runbook: reading / editing the ARRIS SBG8300 gateway (192.168.0.1)
+# Runbook: reading / editing the ARRIS SBG8300 gateway (192.168.100.1)
+
+**Since 2026-12-16 it is in bridge mode: a modem only.** The router is the Flint 2 (`router-flint2.md`). Its page moved
+from `192.168.0.1` to `192.168.100.1`, and the router, Wi-Fi, DHCP and forwarding settings described below are inactive.
 
 Written 2026-10-11 (issue #22). The gateway is router, NAT, DHCP, firewall and Wi-Fi in one box.
 Credentials: `scripts/modem.env` (gitignored, mode 600) — see `docs/netmon.md`. Never put them in this file.
