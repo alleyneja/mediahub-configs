@@ -1,0 +1,44 @@
+# Tdarr on mediahub-r9: re-encode x264 files to HEVC on the RTX 5070 Ti to keep NAS storage growth down. Added 2026-12-16.
+# Pilot only (mediahub-issues#97). Jay asked for it on 2026-12-16: "get us the shows, but keep the bloat down on our storage."
+#
+# WHY the library is NOT mounted: the only media path is /pilot, a folder of COPIES on the NAS
+# (/mnt/media/downloads/tdarr-pilot). Tdarr replaces files in place, so it must never see /mnt/media/tv or /movies until the
+# pilot's size and playback results have been reviewed and Jay approves a wider run. If you "clean up" the mount to
+# /data/media later, you have pointed an in-place re-encoder at the whole library. Do not do that without a written approval.
+#
+# WHY on r9: the NVENC GPU is here. r9 is currently OFF the UPS (issue #100); heavy GPU runs are what overloaded the BE600M1
+# (330 W), so run big batches only after r9 is back on the UPS with `gpu-clock-cap.service` enabled. The 4-file pilot is small.
+#
+# WHY the odd port bind: Docker publishes ports around UFW, and the Tdarr UI is an admin panel. Bound to r9's tailnet
+# address only (100.121.244.45), so it is reachable from Jay's tailnet devices and not from the LAN. If Tailscale is not up
+# when Docker starts, the container fails to bind: `docker compose up -d` again. Login is on (auth=true); the API key and
+# user are stored in /srv/docker/tdarr (not in git).
+services:
+  tdarr:
+    # Pinned like every image on this fleet (no blanket auto-updates). 3.13.00 is the newest release as of 2026-12-16.
+    image: ghcr.io/haveagitgat/tdarr:3.13.00
+    container_name: tdarr
+    runtime: nvidia
+    environment:
+      - TZ=America/Chicago
+      - PUID=1000
+      - PGID=1000
+      - UMASK=002
+      - serverIP=0.0.0.0
+      - serverPort=8266
+      - webUIPort=8265
+      - internalNode=true
+      - inContainer=true
+      - nodeName=r9-gpu
+      - auth=true
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      - NVIDIA_VISIBLE_DEVICES=all
+    ports:
+      - "100.121.244.45:8265:8265"
+    volumes:
+      - /srv/docker/tdarr/server:/app/server
+      - /srv/docker/tdarr/configs:/app/configs
+      - /srv/docker/tdarr/logs:/app/logs
+      - /srv/docker/tdarr/cache:/temp
+      - /mnt/media/downloads/tdarr-pilot:/pilot
+    restart: unless-stopped
