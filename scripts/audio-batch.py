@@ -123,6 +123,8 @@ def run():
     while todo:
         if os.path.exists(PAUSE):
             return print("PAUSE file present; stopping", flush=True)
+        if not os.path.ismount("/mnt/nas"):   # without the NAS every file looks "gone" and would be skipped for good
+            sys.exit("NAS not mounted; stopping (the service retries)")
         if shutil.disk_usage("/mnt/media").free < MIN_FREE:
             return print("less than 500 GB free; stopping", flush=True)
         try:

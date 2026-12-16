@@ -1,0 +1,18 @@
+# Stereo AAC conversion (mediahub-issues #97) as a boot-surviving user service on production.
+# Install: systemctl --user enable --now ~/mediahub-configs/scripts/audio-batch.service  (needs linger)
+# Stop by hand: touch ~/audio-batch/PAUSE
+[Unit]
+Description=Add stereo AAC track to the most-watched files (#97)
+
+[Service]
+# Never start against an unmounted NAS.
+ExecStartPre=/bin/bash -c 'until mountpoint -q /mnt/nas && mountpoint -q /mnt/media && [ -d /mnt/media/movies ]; do sleep 15; done'
+ExecStart=/usr/bin/python3 -u %h/mediahub-configs/scripts/audio-batch.py run
+StandardOutput=append:%h/audio-batch/run.log
+StandardError=append:%h/audio-batch/run.log
+TimeoutStartSec=infinity
+Restart=on-failure
+RestartSec=300
+
+[Install]
+WantedBy=default.target

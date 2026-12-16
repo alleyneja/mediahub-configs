@@ -1,0 +1,18 @@
+# One-off movie subtitle repairs (mediahub-issues #98) as a boot-surviving user service on production.
+# Install: systemctl --user enable --now ~/mediahub-configs/scripts/subtitle-requeue.service  (needs linger)
+# Stop by hand: touch ~/subtitle-sweep/PAUSE (this pauses the other subtitle lanes too)
+[Unit]
+Description=Retry unresolved movie subtitles (#98)
+
+[Service]
+# Wait for the NAS and Bazarr: a movie tried while either is down is not retried in that pass.
+ExecStartPre=/bin/bash -c 'until mountpoint -q /mnt/nas && [ -d /mnt/media/movies ] && curl -sf -o /dev/null http://127.0.0.1:6767/; do sleep 15; done'
+ExecStart=/usr/bin/python3 -u %h/subtitle-sweep/requeue-20261212/requeue.py movies
+StandardOutput=append:%h/subtitle-sweep/requeue-20261212/movies.log
+StandardError=append:%h/subtitle-sweep/requeue-20261212/movies.log
+TimeoutStartSec=infinity
+Restart=on-failure
+RestartSec=300
+
+[Install]
+WantedBy=default.target
