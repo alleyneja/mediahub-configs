@@ -12,7 +12,7 @@
 # WHY the odd port bind: Docker publishes ports around UFW, and the Tdarr UI is an admin panel. Bound to r9's tailnet
 # address only (100.121.244.45), so it is reachable from Jay's tailnet devices and not from the LAN. If Tailscale is not up
 # when Docker starts, the container fails to bind: `docker compose up -d` again. Login is on (auth=true); the API key and
-# user are stored in /srv/docker/tdarr (not in git).
+# admin password are stored in /srv/docker/tdarr (not in git): tdarr.env (login: admin) and configs/Tdarr_Server_Config.json.
 services:
   tdarr:
     # Pinned like every image on this fleet (no blanket auto-updates). 3.13.00 is the newest release as of 2026-12-16.
@@ -33,6 +33,9 @@ services:
       - auth=true
       - NVIDIA_DRIVER_CAPABILITIES=all
       - NVIDIA_VISIBLE_DEVICES=all
+    # seededAdminPassword=<random> for the user 'admin'. File is on r9 only, never in git; random letters/digits (no $ signs).
+    env_file:
+      - /srv/docker/tdarr/tdarr.env
     ports:
       - "100.121.244.45:8265:8265"
     volumes:
