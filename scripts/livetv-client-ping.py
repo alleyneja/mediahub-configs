@@ -7,12 +7,12 @@ from r9: round-trip time and loss to each device, every PING_EVERY seconds. A sl
 logged while a device is unreachable, so an idle night costs a few rows. Correlate with ~/logs/livetv-viewer-log/viewers.csv.
 
 Log: ~/logs/livetv-client-ping/ping.csv  columns: ts, ip, rtt_ms (blank = no answer)
-Devices: AdGuard query log clients that asked for Amazon device domains (found 2026-11-25); edit DEVICES if the DHCP leases change.
+Devices: the one Fire TV in this house, reserved at .182 on the Flint router (2026-12-16; the old list dated from the previous router).
 """
 import os, subprocess, time, re, threading
 from datetime import datetime
 
-DEVICES = os.environ.get("PING_DEVICES", "192.168.0.178,192.168.0.138,192.168.0.219,192.168.0.157").split(",")
+DEVICES = os.environ.get("PING_DEVICES", "192.168.0.182").split(",")
 PING_EVERY = int(os.environ.get("PING_EVERY", "5"))
 OUT = os.path.expanduser("~/logs/livetv-client-ping/ping.csv")
 MAX_BYTES = 40 * 1024 * 1024
