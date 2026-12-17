@@ -240,8 +240,49 @@ def say(msg, quiet):
         if "tranche done" not in msg:
             DIGEST.append(digest_entry(msg))
         return
+    if msg.startswith("**Subtitle unresolved") and not quiet:
+        return queue_unresolved(msg)       # same title retried = same post again; collect and send one line per show a day
     if not quiet:
         gate.discord(msg)
+
+
+def _pending_path():
+    return os.path.join(ROOT, "unresolved-pending.jsonl")
+
+
+def queue_unresolved(msg):
+    e = digest_entry(msg)
+    os.makedirs(ROOT, exist_ok=True)
+    with open(_pending_path(), "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX); fh.write(json.dumps({"ts": time.time(), "title": e["title"]}) + "\n")
+
+
+def post_unresolved_digest(hour=None):
+    """Once a day, after BL_DIGEST_HOUR: one Discord post that counts the unresolved attempts queued by the TV and movie lanes,
+    grouped by show. (The backlog lane already has its own daily digest.) Nothing is lost: each attempt is still in the log and ledger."""
+    hour = datetime.datetime.now().hour if hour is None else hour
+    path, mark = _pending_path(), os.path.join(ROOT, "unresolved-digest-day")
+    today = datetime.date.today().isoformat()
+    if hour < BL_DIGEST_HOUR or not os.path.exists(path):
+        return
+    with open(path, "r+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        if os.path.exists(mark) and open(mark).read().strip() == today:
+            return
+        rows = [json.loads(l) for l in fh if l.strip()]
+        fh.seek(0); fh.truncate()
+        open(mark, "w").write(today)
+    if not rows:
+        return
+    titles = {}
+    for x in rows:
+        titles[x["title"]] = titles.get(x["title"], 0) + 1
+    shows = {}
+    for t in titles:
+        k = re.sub(r"\s+S\d+E\d+$", "", t); shows[k] = shows.get(k, 0) + 1
+    parts = [f"{k} ({n})" if n > 1 else k for k, n in sorted(shows.items(), key=lambda kv: (-kv[1], kv[0]))]
+    gate.discord(f"**Subtitle unresolved, daily summary {today}:** {len(titles)} titles ({len(rows)} attempts) had no candidate that passed; the "
+                 f"original subtitle was kept for each. " + "; ".join(parts[:15]) + (f" and {len(parts) - 15} more shows" if len(parts) > 15 else ""))
 
 
 UNRESOLVED_COOLDOWN_DAYS = 30   # a title whose search failed is not searched again for this long unless its subtitle file changes
@@ -927,6 +968,8 @@ def tick(dry, look_back_h=0, lane="all", loop=False):
         if not dry:
             save_state(st)
         log(f"tick done ({lane}): {done} handled, {considered} rows considered")
+        if not dry:
+            post_unresolved_digest()
     finally:
         held.release()
 

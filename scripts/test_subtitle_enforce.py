@@ -77,6 +77,29 @@ class T(unittest.TestCase):
         self.assertEqual([e["kind"] for e in got], ["replaced"])
         self.assertEqual(len(posted), 1)
 
+    def test_unresolved_posts_are_queued_and_sent_once_a_day_by_show(self):
+        import tempfile
+        posted = []
+        enf.gate.discord = lambda m: posted.append(m)
+        old_root = enf.ROOT; enf.ROOT = tempfile.mkdtemp()
+        try:
+            enf.say("**Subtitle unresolved (TV):** Naruto S01E01: no candidate passed the check, so the original is kept. Backup: `x`.", False)
+            enf.say("**Subtitle unresolved (TV):** Naruto S01E02: no candidate passed the check, so the original is kept. Backup: `x`.", False)
+            enf.say("**Subtitle unresolved (TV):** Naruto S01E01: no candidate passed the check, so the original is kept. Backup: `x`.", False)
+            enf.say("**Subtitle unresolved:** Braveheart (1995): no candidate passed the check. Backup: `y`.", False)
+            enf.say("**Subtitle replaced (TV):** Bleach S01E01\nHow: x", False)
+            self.assertEqual(len(posted), 1, "only the replacement posts at once; unresolved ones wait")
+            enf.post_unresolved_digest(hour=7)
+            self.assertEqual(len(posted), 1, "before the digest hour nothing is sent")
+            enf.post_unresolved_digest(hour=9)
+            self.assertEqual(len(posted), 2)
+            self.assertIn("Naruto (2)", posted[1]); self.assertIn("Braveheart (1995)", posted[1])
+            self.assertIn("3 titles (4 attempts)", posted[1])
+            enf.post_unresolved_digest(hour=10)
+            self.assertEqual(len(posted), 2, "once per day")
+        finally:
+            enf.ROOT = old_root
+
     def test_backlog_lane_wiring(self):
         import tempfile
         st = {"since_ts": 0, "handled": [], "replaced": 0, "attempts": {}, "spot": [],

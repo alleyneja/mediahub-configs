@@ -21,7 +21,7 @@ Report-only exit met: 15 gated downloads (lowered from 30), every flag reviewed 
 3. **Never auto-replaced, only reported as "needs review":** UNVERIFIABLE, and FAILs whose only reason is last-cue coverage.
 4. **Guard:** a VOD movie stream, or an unknown stream count, stops the run and restores the original (existing behavior). Episodes and live TV do not block.
 5. **Audio-stream guard (new):** if the video's first audio stream is not English or is labelled commentary, the title is "needs review", not measured and replaced. The measurer uses stream `0:a:0` today.
-6. **Discord:** one post per replacement to #media-alerts: title, tier, how it was fixed (subsource, shifted, whisperai), backup path, restore command. A post for every title that ends unresolved or "needs review", so Jay knows before pressing play.
+6. **Discord:** one post per replacement to #media-alerts: title, tier, how it was fixed (subsource, shifted, whisperai), backup path, restore command. A post for every title that ends "needs review", so Jay knows before pressing play. Unresolved titles are NOT posted one by one any more (2026-12-17): the TV and movie lanes queue them in `~/subtitle-sweep/unresolved-pending.jsonl` and one daily summary (after 08:00, grouped by show with counts) goes out. Reason: retries repeated the same titles and the channel read as all failures. Each attempt is still in the log and the ledger.
 7. **Spot-check:** about one in five replacements is marked for Jay to eyeball. A bad one drops the system back to report-only until Jay says otherwise. Spot-check results are recorded in the ledger.
 8. **Kill switch:** an empty file `~/subtitle-sweep/PAUSE` makes the wrapper do nothing. `--restore TITLE` undoes any single replacement.
 
