@@ -33,19 +33,23 @@ def plex(body, *args):
     return p.stdout
 
 
+def source_track(streams):
+    """Index (among the audio tracks) of the track the stereo one is built from: the default one, else the first.
+    That keeps the default language what it was; every original track stays in the file."""
+    for i, s in enumerate(streams):
+        if (s.get("disposition") or {}).get("default"):
+            return i
+    return 0
+
+
 def skip_reason(streams):
-    """None = convert. Anything that could change which LANGUAGE plays by default is left alone and listed."""
+    """None = convert. Files with a foreign first track or a default that is not first are converted too (2026-12-17): the stereo
+    track is built from the default track and every language stays, so which language plays by default does not change."""
     if not streams:
         return "no audio track"
     first = streams[0]
     if first.get("codec_name") == "aac" and first.get("channels") == 2:
         return "already stereo AAC first"
-    lang = lambda s: (s.get("tags") or {}).get("language", "und")
-    default = lambda s: (s.get("disposition") or {}).get("default")
-    if any(default(s) for s in streams) and not default(first):
-        return "the default track is not the first one"
-    if lang(first) not in ("eng", "und") and any(lang(s) == "eng" for s in streams):
-        return f"first track is {lang(first)} although an English track exists"
     return None
 
 
@@ -117,8 +121,11 @@ def note(path, outcome):
 
 def run():
     items = json.load(open(LIST))
-    finished = {l.rstrip("\n").split("\t")[2] for l in open(DONE)} if os.path.exists(DONE) else set()
-    todo = [i for i in items if i["path"] not in finished]
+    # SKIP lines for reasons that no longer skip (first run: not an mkv, foreign first track, default not first) are looked at again
+    retry = ("SKIP not an mkv", "SKIP first track is", "SKIP the default track is not")
+    finished = {p[2] for p in (l.rstrip("\n").split("\t") for l in open(DONE)) if not p[1].startswith(retry)} if os.path.exists(DONE) else set()
+    only = set(sys.argv[2:])                   # `run PATH...` = a trial on just these files
+    todo = [i for i in items if i["path"] not in finished and (not only or i["path"] in only)]
     print(f"{len(todo)} of {len(items)} files to look at", flush=True)
     while todo:
         if os.path.exists(PAUSE):
@@ -138,17 +145,19 @@ def run():
         path = item["path"]
         if not os.path.exists(path):
             note(path, "SKIP gone"); continue
-        if not path.endswith(".mkv"):
-            note(path, "SKIP not an mkv"); continue
+        if not path.endswith((".mkv", ".mp4")):
+            note(path, "SKIP not an mkv or mp4"); continue
         probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
                                 "stream=codec_name,channels:stream_tags=language:stream_disposition=default", "-of", "json", path],
                                capture_output=True, text=True, timeout=600)
         if probe.returncode:
             note(path, "FAIL cannot read"); continue
-        why = skip_reason(json.loads(probe.stdout).get("streams", []))
+        streams = json.loads(probe.stdout).get("streams", [])
+        why = skip_reason(streams)
         if why:
             note(path, f"SKIP {why}"); continue
-        subprocess.run([os.path.join(HERE, "add-stereo-audio.sh"), path], stdin=subprocess.DEVNULL, capture_output=True)
+        subprocess.run([os.path.join(HERE, "add-stereo-audio.sh"), path], stdin=subprocess.DEVNULL, capture_output=True,
+                       env={**os.environ, "SRC_TRACK": str(source_track(streams))})
         backup = os.path.join(BACKUPS, os.path.relpath(path, "/mnt/media"))
         now = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,channels", "-of", "csv=p=0", path],
                              capture_output=True, text=True, timeout=600).stdout.strip()

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # add-stereo-audio.sh FILE.mkv...   (run on production; issue #97)
 # Adds a stereo AAC track as the first, default audio track so any device can direct-play the sound.
+# The new track is built from audio track $SRC_TRACK (default 0; audio-batch.py passes the default track) and keeps that
+# track's language tag; every original track stays and none of them stays flagged default. .mp4 files stay .mp4.
 # Every other track (video, original audio, subtitles) is copied unchanged. The original file is
 # kept under BACKUPS until Jay says it can go. One file at a time, low priority.
 #
@@ -29,18 +31,22 @@ wait_for_r9() {
 }
 
 convert() {
-  local f=$1 new="$1.new" rel bk first channels
-  first=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,channels -of csv=p=0 "$f") || return 1
+  local f=$1 new="$1.new" rel bk first channels src=${SRC_TRACK:-0} fmt=matroska maps="-map 0:t?" n i
+  [[ $f == *.mp4 ]] && { fmt=mp4; maps=""; }
+  first=$(ffprobe -v error -select_streams "a:$src" -show_entries stream=codec_name,channels -of csv=p=0 "$f") || return 1
   channels=${first#*,}
-  if [ "$first" = "aac,2" ]; then log "SKIP already aac stereo first: $f"; return 0; fi
+  n=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$f" | wc -l)
+  if [ "$src" = 0 ] && [ "$first" = "aac,2" ]; then log "SKIP already aac stereo first: $f"; return 0; fi
   local filt="volume=4dB,alimiter=limit=0.95"
   [ "$channels" = 6 ] && filt="pan=stereo|FL=0.6*c2+0.8*c0+0.4*c4|FR=0.6*c2+0.8*c1+0.4*c5,$filt"
   wait_for_r9 || return 1
   rm -f "$new"
   local before; before=$(stat -c %s:%Y "$f")
-  if ! nice -n 19 ionice -c3 ffmpeg -v error -nostdin -y -i "$f" -map 0:v -map 0:a:0 -map 0:a -map 0:s? -map 0:t? -c copy \
+  local disp=(); for ((i = 1; i <= n; i++)); do disp+=(-disposition:a:$i 0); done
+  # shellcheck disable=SC2086
+  if ! nice -n 19 ionice -c3 ffmpeg -v error -nostdin -y -i "$f" -map 0:v -map "0:a:$src" -map 0:a -map 0:s? $maps -c copy \
        -c:a:0 aac -b:a:0 192k -ac:a:0 2 -filter:a:0 "$filt" -metadata:s:a:0 title="$TITLE" \
-       -disposition:a:0 default -disposition:a:1 0 -f matroska "$new"; then
+       -disposition:a:0 default "${disp[@]}" -f "$fmt" "$new"; then
     rm -f "$new"; log "FAIL ffmpeg: $f"; return 1
   fi
   local d1 d2 n1 n2
