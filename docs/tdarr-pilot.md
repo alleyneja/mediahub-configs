@@ -38,3 +38,9 @@ nothing. A real run should only pick x264 files above roughly 5 Mbps and skip th
   skips low-bitrate and x265/AV1 files, and the Plex stale-file refresh after each replace
   (`gotcha_plex_stale_media_after_arr_replace`). Sonarr also needs a rescan of replaced files.
 - The telenovela cleaning job (#96) was still running on r9 during the pilot and shares the GPU.
+
+## Projector test (2026-12-16)
+
+A temporary Plex library on r9 pointed at the four re-encoded copies. Jay checked picture and sound, and the projector
+(Fire TV) direct-played the 24 Hours S03E01 HEVC + EAC3 file with no transcode, confirmed on the server. The library was
+removed afterwards (Plex entry only). The four copies still sit in `tdarr-pilot/out`. No wider run is approved.
