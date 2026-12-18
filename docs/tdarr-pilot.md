@@ -37,6 +37,8 @@ nothing. A real run should only pick x264 files above roughly 5 Mbps and skip th
 - Any real-library run. Needs: Jay's approval, r9 back on the UPS with `gpu-clock-cap.service` enabled (#100), a rule that
   skips low-bitrate and x265/AV1 files, and the Plex stale-file refresh after each replace
   (`gotcha_plex_stale_media_after_arr_replace`). Sonarr also needs a rescan of replaced files.
+- Jay (2026-12-18): a compression run must not conflict with the stereo audio job. Both rewrite whole files; see
+  `docs/superpowers/specs/2026-12-18-stereo-audio-new-downloads-design.md`.
 - The telenovela cleaning job (#96) was still running on r9 during the pilot and shares the GPU.
 
 ## Projector test (2026-12-16)

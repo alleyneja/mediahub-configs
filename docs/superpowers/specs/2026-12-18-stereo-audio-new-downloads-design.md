@@ -1,4 +1,4 @@
-# Stereo AAC on new downloads: design (draft, not approved)
+# Stereo AAC on new downloads: design (Jay: design makes sense; not yet built)
 
 ## Why
 Jay wants every library file to play on any device (#97). Plex history showed Roku and Fire TV clients most often make
@@ -27,6 +27,8 @@ Plex convert the sound. The December batch fixed the backlog (1,468 files); file
 - A failed file is retried once, then reported to Discord. The original stays.
 - A file hardlinked to a seeding torrent is safe to seed (the replacement is a new file) but then takes its space twice
   until the torrent is removed. The job reports how many there were.
+  Measured 2026-12-18: 25 of 2,657 imports in the previous 30 days came from torrents (6 GB). The batch itself left no
+  second copies (no file in `downloads/` matches the original size of any converted file).
 - `PAUSE` file stops it, as with the batch.
 
 ## Fit with compression (#104)
