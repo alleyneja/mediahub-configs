@@ -3,12 +3,13 @@
 
   audio-batch.py list    build ~/audio-batch/list.json (top 15 shows by Plex plays, then every played movie)
   audio-batch.py new     convert what Sonarr/Radarr imported since the last `new` run (hourly cron).
+  audio-batch.py library queue every movie and episode behind new downloads, for `new` to work through.
   audio-batch.py run     convert them one at a time; safe to stop and start again. `touch ~/audio-batch/PAUSE` stops it.
 
 Each file goes through add-stereo-audio.sh, which keeps a copy of the original until its checks pass; this script
 then deletes that copy (Jay approved rolling deletion on 2026-12-12), and has Plex and Sonarr/Radarr re-read the file.
 """
-import collections, fcntl, json, os, re, shlex, shutil, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
+import collections, fcntl, json, os, re, shlex, shutil, signal, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.expanduser("~/audio-batch")
@@ -16,6 +17,8 @@ LIST, DONE, PAUSE = f"{STATE}/list.json", f"{STATE}/done.tsv", f"{STATE}/PAUSE"
 BACKUPS = "/mnt/media/downloads/audio-pilot/originals"
 R9 = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "HostKeyAlias=192.168.0.149", "jay@192.168.0.22"]
 MIN_FREE = 500e9
+REFRESH = 3600          # a long `new` run asks Sonarr/Radarr for fresh imports this often
+TIMEOUT = 3 * 3600      # one conversion; anything longer is hung
 WEBHOOK_ENV = os.path.join(HERE, "lidarr-ytdl-audit.env")   # gitignored, #media-alerts
 FIRST_SINCE = "2026-12-12T00:00:00Z"   # the batch list was built this day
 
@@ -122,6 +125,21 @@ def note(path, outcome):
     print(f"{outcome}: {path}", flush=True)
 
 
+def convert_file(path, track):
+    """Run add-stereo-audio.sh on one file. False when it hung and was killed, together with its ffmpeg."""
+    p = subprocess.Popen([os.path.join(HERE, "add-stereo-audio.sh"), path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "SRC_TRACK": str(track)})
+    try:
+        p.wait(timeout=TIMEOUT)
+        return True
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        if os.path.exists(path + ".new"):
+            os.remove(path + ".new")
+        return False
+
+
 def convert_one(item):
     """Convert one file and tell Plex and the *arr. Returns "OK", "SKIP why" or "FAIL why"."""
     path = item["path"]
@@ -138,8 +156,8 @@ def convert_one(item):
     why = skip_reason(streams)
     if why:
         return f"SKIP {why}"
-    subprocess.run([os.path.join(HERE, "add-stereo-audio.sh"), path], stdin=subprocess.DEVNULL, capture_output=True,
-                   env={**os.environ, "SRC_TRACK": str(source_track(streams))})
+    if not convert_file(path, source_track(streams)):
+        return f"FAIL still running after {TIMEOUT // 3600} h; killed"
     backup = os.path.join(BACKUPS, os.path.relpath(path, "/mnt/media"))
     now = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,channels", "-of", "csv=p=0", path],
                          capture_output=True, text=True, timeout=600).stdout.strip().rstrip(",")
@@ -193,6 +211,29 @@ def save(path, data):
     os.replace(path + ".tmp", path)
 
 
+def add_library(pending):
+    """Queue every movie, then every episode. Backlog entries wait for anything newly downloaded."""
+    local = lambda p: p.replace("/data/", "/mnt/media/", 1)
+    for m in arr("radarr", "movie"):
+        if m.get("movieFile"):
+            pending.setdefault(local(m["movieFile"]["path"]), {"app": "radarr", "id": m["id"], "tries": 0})
+    for s in arr("sonarr", "series"):
+        for f in arr("sonarr", f"episodefile?seriesId={s['id']}"):
+            pending.setdefault(local(f["path"]), {"app": "sonarr", "id": s["id"], "tries": 0})
+    for entry in pending.values():
+        entry["backlog"] = True
+    return pending
+
+
+def library():
+    lock = only_one_at_a_time()
+    state_file = f"{STATE}/new.json"
+    state = json.load(open(state_file)) if os.path.exists(state_file) else {"since": FIRST_SINCE, "pending": {}}
+    add_library(state["pending"])
+    save(state_file, state)
+    print(f"{len(state['pending'])} files pending", flush=True)
+
+
 def failure_message(paths):
     lines = [f"**Stereo audio:** {len(paths)} file(s) failed twice; the originals are unchanged. Log: ~/logs/add-stereo-audio.log"]
     for p in paths:
@@ -214,9 +255,24 @@ def post(msg):
 
 def new():
     """`new [--limit N]`"""
-    failed = run_new(int(sys.argv[3]) if sys.argv[2:3] == ["--limit"] else None)
-    if failed:
-        post(failure_message(failed))
+    run_new(int(sys.argv[3]) if sys.argv[2:3] == ["--limit"] else None)
+
+
+def fetch_imports(state, state_file):
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    # both must answer before the cursor moves, or an import could be missed for good
+    found = {app: arr(app, f"history/since?date={state['since']}&eventType=downloadFolderImported") for app in ("sonarr", "radarr")}
+    for app, records in found.items():
+        add_imports(state["pending"], app, records)
+    state["since"] = now
+    save(state_file, state)
+    print(f"{len(state['pending'])} files pending", flush=True)
+
+
+def next_file(pending, tried):
+    """A new download before anything from the backlog."""
+    left = [p for p in pending if p not in tried]
+    return next((p for p in left if not pending[p].get("backlog")), left[0] if left else None)
 
 
 def run_new(limit=None):
@@ -230,40 +286,53 @@ def run_new(limit=None):
         print("less than 500 GB free; stopping", flush=True); return []
     state_file = f"{STATE}/new.json"
     state = json.load(open(state_file)) if os.path.exists(state_file) else {"since": FIRST_SINCE, "pending": {}}
-    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    # both must answer before the cursor moves, or an import could be missed for good
-    found = {app: arr(app, f"history/since?date={state['since']}&eventType=downloadFolderImported") for app in ("sonarr", "radarr")}
     pending = state["pending"]
-    for app, records in found.items():
-        add_imports(pending, app, records)
-    state["since"] = now
-    save(state_file, state)
-    print(f"{len(pending)} files pending", flush=True)
-    failed, done = [], 0
-    for path in list(pending):
-        if os.path.exists(PAUSE) or (limit is not None and done >= limit):
-            break
-        if not os.path.ismount("/mnt/nas"):   # a run lasts days; without the NAS every file looks deleted
-            sys.exit("NAS not mounted; stopping")
-        if not os.path.exists(path):           # deleted, or replaced under a new name that history will bring
-            del pending[path]; save(state_file, state); continue
-        try:
-            busy = playing()
-        except (OSError, subprocess.TimeoutExpired) as e:
-            print(f"cannot ask Plex what is playing ({e}); trying again next run", flush=True); break
-        if path.replace("/mnt/media/", "/data/media/", 1) in busy:
-            continue
-        if os.stat(path).st_nlink > 1:
-            print(f"also seeding, will take its space twice: {path}", flush=True)
-        try:
-            outcome = convert_one({**pending[path], "path": path})
-        except (OSError, subprocess.TimeoutExpired, ValueError) as e:
-            outcome = f"FAIL {e}"
-        note(path, outcome)
-        done += outcome == "OK" or outcome.startswith("FAIL")
-        if settle(pending, path, outcome):
-            failed.append(path)
-        save(state_file, state)
+    fetch_imports(state, state_file)
+    fetched, tried, failed, unreported, done = time.time(), set(), [], [], 0
+
+    def report():
+        if unreported:
+            post(failure_message(unreported))
+            unreported.clear()
+    try:
+        while not os.path.exists(PAUSE) and (limit is None or done < limit):
+            if time.time() - fetched >= REFRESH:
+                report()
+                try:
+                    fetch_imports(state, state_file)
+                    tried.clear()
+                except (OSError, ValueError) as e:
+                    print(f"cannot ask for new imports ({e}); carrying on", flush=True)
+                fetched = time.time()
+            if not os.path.ismount("/mnt/nas"):   # a run lasts weeks; without the NAS every file looks deleted
+                sys.exit("NAS not mounted; stopping")
+            if shutil.disk_usage("/mnt/media").free < MIN_FREE:
+                print("less than 500 GB free; stopping", flush=True); break
+            path = next_file(pending, tried)
+            if path is None:
+                break
+            tried.add(path)
+            if not os.path.exists(path):           # deleted, or replaced under a new name that history will bring
+                del pending[path]; save(state_file, state); continue
+            try:
+                busy = playing()
+            except (OSError, subprocess.TimeoutExpired) as e:
+                print(f"cannot ask Plex what is playing ({e}); trying again next run", flush=True); break
+            if path.replace("/mnt/media/", "/data/media/", 1) in busy:
+                continue
+            if os.stat(path).st_nlink > 1:
+                print(f"also seeding, will take its space twice: {path}", flush=True)
+            try:
+                outcome = convert_one({**pending[path], "path": path})
+            except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+                outcome = f"FAIL {e}"
+            note(path, outcome)
+            done += outcome == "OK" or outcome.startswith("FAIL")
+            if settle(pending, path, outcome):
+                failed.append(path); unreported.append(path)
+            save(state_file, state)
+    finally:
+        report()
     return failed
 
 
@@ -296,4 +365,4 @@ def run():
 
 
 if __name__ == "__main__":
-    {"list": build_list, "run": run, "new": new}[sys.argv[1]]()
+    {"list": build_list, "run": run, "new": new, "library": library}[sys.argv[1]]()

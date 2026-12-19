@@ -30,9 +30,41 @@ wait_for_r9() {
   done
 }
 
+# ffmpeg turns MKV cover art into ordinary video tracks, and cannot write art it cannot parse (the Twilight films).
+# So it gets no attachments at all (0:V), and the MKV tools move them across byte for byte, fonts included.
+reattach() {
+  python3 - "$1" "$2" <<'PY'
+import json, subprocess, sys, tempfile
+src, new = sys.argv[1:]
+def tool(*args):
+    p = subprocess.run(args, capture_output=True, text=True)
+    if p.returncode > 1:                        # 1 is a warning in the MKV tools
+        sys.exit(f"{args[0]}: {p.stdout[-300:]}")
+    return p.stdout
+def layout(f):
+    j = json.loads(tool("mkvmerge", "-J", f))
+    att = j.get("attachments", [])
+    return (sum(t["type"] == "video" for t in j["tracks"]), [(a.get("file_name"), a.get("content_type"), a["size"]) for a in att]), att
+want, att = layout(src)
+if att:
+    with tempfile.TemporaryDirectory() as d:
+        tool("mkvextract", src, "attachments", *[f"{a['id']}:{d}/{a['id']}" for a in att])
+        args = ["mkvpropedit", new]
+        for a in att:
+            args += ["--attachment-name", a.get("file_name") or str(a["id"]), "--attachment-mime-type", a["content_type"]]
+            if a.get("description"):
+                args += ["--attachment-description", a["description"]]
+            args += ["--add-attachment", f"{d}/{a['id']}"]
+        tool(*args)
+got = layout(new)[0]
+if got != want:
+    sys.exit(f"video tracks and attachments changed: {want} -> {got}")
+PY
+}
+
 convert() {
-  local f=$1 new="$1.new" rel bk first channels src=${SRC_TRACK:-0} fmt=matroska maps="-map 0:t?" n i
-  [[ $f == *.mp4 || $f == *.m4v ]] && { fmt=mp4; maps=""; }
+  local f=$1 new="$1.new" rel bk first channels src=${SRC_TRACK:-0} fmt=matroska video=0:V n i
+  [[ $f == *.mp4 || $f == *.m4v ]] && { fmt=mp4; video=0:v; }
   first=$(ffprobe -v error -select_streams "a:$src" -show_entries stream=codec_name,channels -of csv=p=0 "$f") || return 1
   first=${first%,}   # ffprobe ends the line with a comma when the track carries side data
   channels=${first#*,}
@@ -45,11 +77,12 @@ convert() {
   local before; before=$(stat -c %s:%Y "$f")
   local disp=(); for ((i = 1; i <= n; i++)); do disp+=(-disposition:a:$i 0); done
   # shellcheck disable=SC2086
-  if ! nice -n 19 ionice -c3 ffmpeg -v error -nostdin -y -i "$f" -map 0:v -map "0:a:$src" -map 0:a -map 0:s? $maps -c copy \
+  if ! nice -n 19 ionice -c3 ffmpeg -v error -nostdin -y -i "$f" -map "$video" -map "0:a:$src" -map 0:a -map 0:s? -c copy \
        -c:a:0 aac -b:a:0 192k -ac:a:0 2 -filter:a:0 "$filt" -metadata:s:a:0 title="$TITLE" \
        -disposition:a:0 default "${disp[@]}" -f "$fmt" "$new"; then
     rm -f "$new"; log "FAIL ffmpeg: $f"; return 1
   fi
+  if [ "$fmt" = matroska ] && ! reattach "$f" "$new"; then rm -f "$new"; log "FAIL attachments: $f"; return 1; fi
   local d1 d2 n1 n2
   # picture, sound and subtitle tracks only: for .mp4 ffmpeg writes the chapter list as an extra "data" track
   count() { ffprobe -v error -show_entries stream=codec_type -of default=nw=1:nk=1 "$1" | grep -cE '^(video|audio|subtitle)$'; }
@@ -60,7 +93,8 @@ convert() {
   fi
   rel=${f#/mnt/media/}; bk="$BACKUPS/$rel"
   mkdir -p "$(dirname "$bk")"
-  if [ ! -f "$bk" ]; then cp -p "$f" "$bk" && cmp -s "$f" "$bk" || { rm -f "$new" "$bk"; log "FAIL backup: $f"; return 1; }; fi
+  # compare rather than trust an existing copy: a kill during the copy leaves a short one
+  if ! cmp -s "$f" "$bk"; then cp -p "$f" "$bk" && cmp -s "$f" "$bk" || { rm -f "$new" "$bk"; log "FAIL backup: $f"; return 1; }; fi
   [ "${PAUSE_CLEANING:-0}" = 1 ] && touch "$MARKER"
   # an *arr upgrade may have replaced the file while ffmpeg ran: never overwrite the newer one
   [ "$(stat -c %s:%Y "$f")" = "$before" ] || { rm -f "$new" "$bk"; log "FAIL source changed during conversion: $f"; return 1; }

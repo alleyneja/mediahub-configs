@@ -1,4 +1,4 @@
-import importlib.util, json, os, tempfile, unittest
+import importlib.util, json, os, tempfile, time, unittest
 from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("ab", os.path.join(HERE, "audio-batch.py"))
@@ -96,6 +96,93 @@ class NewImports(unittest.TestCase):
                 ab.run_new()
             with open(f"{d}/new.json") as fh:
                 self.assertEqual(len(json.load(fh)["pending"]), 1)
+
+
+class LongRun(unittest.TestCase):
+    """A backlog run lasts weeks."""
+    def run_job(self, d, arr, convert, refresh=0, posted=None):
+        with mock.patch.object(ab, "STATE", d), mock.patch.object(ab, "DONE", f"{d}/done"), mock.patch.object(ab, "PAUSE", f"{d}/PAUSE"), \
+                mock.patch.object(ab, "REFRESH", refresh), mock.patch.object(ab.os.path, "ismount", return_value=True), \
+                mock.patch.object(ab.shutil, "disk_usage", return_value=mock.Mock(free=10**13)), mock.patch.object(ab, "arr", side_effect=arr), \
+                mock.patch.object(ab, "playing", return_value=set()), mock.patch.object(ab, "convert_one", side_effect=convert), \
+                mock.patch.object(ab, "post", side_effect=(posted.append if posted is not None else None)):
+            ab.run_new()
+
+    def backlog(self, d, *names):
+        for n in names:
+            open(f"{d}/{n}", "w").close()
+        with open(f"{d}/new.json", "w") as fh:
+            json.dump({"since": "2026-01-01T00:00:00Z", "pending":
+                       {f"{d}/{n}": {"app": "radarr", "id": 1, "tries": 0, "backlog": True} for n in names}}, fh)
+
+    def test_a_download_arriving_mid_run_is_converted_next(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.backlog(d, "old1.mkv", "old2.mkv", "old3.mkv")
+            imports, order = [], []
+
+            def convert(item):
+                order.append(os.path.basename(item["path"]))
+                if len(order) == 1:
+                    open(f"{d}/fresh.mkv", "w").close()
+                    imports.append(rec(f"{d}/fresh.mkv"))
+                return "OK"
+            # like the real history call, each import is returned once
+            self.run_job(d, lambda app, path: [imports.pop() for _ in list(imports)] if app == "sonarr" else [], convert)
+            self.assertEqual(order[:3], ["old1.mkv", "fresh.mkv", "old2.mkv"])
+
+    def test_failures_are_reported_while_the_run_is_still_going(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.backlog(d, "bad.mkv", "a.mkv", "b.mkv", "c.mkv")
+            posted, seen = [], []
+
+            def convert(item):
+                seen.append(len(posted))
+                return "FAIL x" if item["path"].endswith("bad.mkv") else "OK"
+            self.run_job(d, lambda app, path: [], convert, posted=posted)
+            self.assertEqual(len(posted), 1)
+            self.assertEqual(seen[-1], 1)          # posted before the last file, not at the end
+
+    def test_arr_down_mid_run_does_not_stop_the_work(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.backlog(d, "a.mkv", "b.mkv")
+            calls, done = [], []
+
+            def arr(app, path):
+                calls.append(app)
+                if len(calls) > 2:
+                    raise OSError("sonarr restarting")
+                return []
+            self.run_job(d, arr, lambda item: done.append(1) or "OK")
+            self.assertEqual(len(done), 2)
+
+    def test_a_hung_conversion_is_killed_with_its_children(self):
+        with tempfile.TemporaryDirectory() as d:
+            fake = f"{d}/add-stereo-audio.sh"
+            with open(fake, "w") as fh:
+                fh.write(f'#!/bin/sh\ntouch "$1.new"\n(sleep 2; touch {d}/survived) &\nsleep 30\n')
+            os.chmod(fake, 0o755)
+            open(f"{d}/a.mkv", "w").close()
+            with mock.patch.object(ab, "HERE", d), mock.patch.object(ab, "TIMEOUT", 0.5):
+                self.assertFalse(ab.convert_file(f"{d}/a.mkv", 0))
+            time.sleep(2.5)
+            self.assertFalse(os.path.exists(f"{d}/survived"))
+            self.assertFalse(os.path.exists(f"{d}/a.mkv.new"))
+
+
+class Library(unittest.TestCase):
+    def test_add_library_queues_movies_then_episodes_behind_everything(self):
+        def arr(app, path):
+            if path == "movie":
+                return [{"id": 3, "movieFile": {"path": "/data/movies/M/m.mkv"}}, {"id": 4}]
+            if path == "series":
+                return [{"id": 7}]
+            return [{"path": "/data/tv/S/e1.mkv"}, {"path": "/data/tv/S/e2.mkv"}]
+        pending = {"/mnt/media/tv/S/e2.mkv": {"app": "sonarr", "id": 7, "tries": 1}}
+        with mock.patch.object(ab, "arr", side_effect=arr):
+            ab.add_library(pending)
+        self.assertEqual(list(pending), ["/mnt/media/tv/S/e2.mkv", "/mnt/media/movies/M/m.mkv", "/mnt/media/tv/S/e1.mkv"])
+        self.assertTrue(all(v["backlog"] for v in pending.values()))
+        self.assertEqual(pending["/mnt/media/tv/S/e2.mkv"]["tries"], 1)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-import os, subprocess, tempfile, unittest
+import json, os, subprocess, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -67,6 +67,58 @@ class AddStereo(unittest.TestCase):
             self.assertEqual(audio, ["aac"], self.read(log))
             kind = run("ffprobe", "-v", "error", "-show_entries", "format=format_name", "-of", "default=nw=1:nk=1", f)
             self.assertIn("mp4", kind)             # still the container its name says
+
+    def test_unreadable_cover_art_is_kept_and_does_not_fail_the_file(self):
+        # the two Twilight films: poster attachments ffmpeg cannot parse, which it reads as 0x0 video
+        with tempfile.TemporaryDirectory() as d:
+            f, log, art = f"{d}/film.mkv", f"{d}/log", f"{d}/poster.jpg"
+            with open(art, "wb") as fh:
+                fh.write(b"\xff\xd8 not really a picture " * 20)
+            run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=3:s=128x72:r=10", "-f", "lavfi", "-i", "sine=d=3",
+                "-attach", art, "-metadata:s:t", "mimetype=image/jpeg", "-c:v", "mpeg4", "-c:a", "ac3", f)
+            run(os.path.join(HERE, "add-stereo-audio.sh"), f, env={**os.environ, "BACKUPS": f"{d}/backups", "LOG": log})
+            audio = run("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name",
+                        "-of", "default=nw=1:nk=1", f).split()
+            self.assertEqual(audio, ["aac", "ac3"], self.read(log))
+            os.mkdir(f"{d}/out")
+            subprocess.run(["ffmpeg", "-v", "quiet", "-y", "-i", f, "-map", "0:v:1", "-c", "copy", "-frames:v", "1",
+                            "-update", "1", "-f", "image2", f"{d}/out/kept.jpg"], check=True)
+            with open(art, "rb") as a, open(f"{d}/out/kept.jpg", "rb") as b:
+                self.assertEqual(a.read(), b.read())          # byte for byte
+
+    def test_a_half_written_backup_is_not_trusted(self):
+        # what a kill during the backup copy leaves behind
+        with tempfile.TemporaryDirectory() as d:
+            f, log = f"{d}/film.mkv", f"{d}/log"
+            run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=3:s=128x72:r=10", "-f", "lavfi", "-i", "sine=d=3",
+                "-c:v", "mpeg4", "-c:a", "ac3", f)
+            with open(f, "rb") as fh:
+                original = fh.read()
+            bk = f"{d}/backups/" + f                    # f is outside /mnt/media, so the whole path is mirrored
+            os.makedirs(os.path.dirname(bk))
+            with open(bk, "wb") as fh:
+                fh.write(original[:1000])
+            run(os.path.join(HERE, "add-stereo-audio.sh"), f, env={**os.environ, "BACKUPS": f"{d}/backups", "LOG": log})
+            with open(bk, "rb") as fh:
+                self.assertEqual(fh.read(), original)
+
+    def test_mkv_cover_art_and_fonts_stay_attachments(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, log, art, font = f"{d}/film.mkv", f"{d}/log", f"{d}/cover.jpg", f"{d}/sub.ttf"
+            run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=1:s=64x64", "-frames:v", "1", "-update", "1", art)
+            with open(font, "wb") as fh:
+                fh.write(b"not really a font " * 50)
+            run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=3:s=128x72:r=10", "-f", "lavfi", "-i", "sine=d=3",
+                "-attach", art, "-metadata:s:t:0", "mimetype=image/jpeg", "-attach", font, "-metadata:s:t:1", "mimetype=font/ttf",
+                "-c:v", "mpeg4", "-c:a", "ac3", f)
+
+            def layout():
+                j = json.loads(run("mkvmerge", "-J", f))
+                return ([t["type"] for t in j["tracks"]], [(a["file_name"], a["content_type"], a["size"]) for a in j["attachments"]])
+            before = layout()
+            self.assertEqual(before[0], ["video", "audio"])
+            run(os.path.join(HERE, "add-stereo-audio.sh"), f, env={**os.environ, "BACKUPS": f"{d}/backups", "LOG": log})
+            self.assertEqual(layout(), (["video", "audio", "audio"], before[1]), self.read(log))
 
 
 if __name__ == "__main__":
