@@ -1,4 +1,5 @@
-import importlib.util, os, unittest
+import importlib.util, json, os, tempfile, unittest
+from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("ab", os.path.join(HERE, "audio-batch.py"))
 ab = importlib.util.module_from_spec(spec); spec.loader.exec_module(ab)
@@ -31,6 +32,51 @@ class SkipReason(unittest.TestCase):
 
     def test_no_audio(self):
         self.assertIn("no audio", ab.skip_reason([]))
+
+
+def rec(path, series=7):
+    return {"seriesId": series, "data": {"importedPath": path}}
+
+
+class NewImports(unittest.TestCase):
+    def test_add_imports_maps_paths_and_dedupes(self):
+        pending = ab.add_imports({}, "sonarr", [rec("/data/tv/S/e01e02.mkv"), rec("/data/tv/S/e01e02.mkv")])
+        self.assertEqual(pending, {"/mnt/media/tv/S/e01e02.mkv": {"app": "sonarr", "id": 7, "tries": 0}})
+        movie = ab.add_imports({}, "radarr", [{"movieId": 3, "data": {"importedPath": "/data/movies/M/m.mp4"}}])
+        self.assertEqual(movie["/mnt/media/movies/M/m.mp4"]["id"], 3)
+
+    def test_upgrade_resets_tries(self):
+        pending = {"/mnt/media/tv/a.mkv": {"app": "sonarr", "id": 7, "tries": 1}}
+        self.assertEqual(ab.add_imports(pending, "sonarr", [rec("/data/tv/a.mkv")])["/mnt/media/tv/a.mkv"]["tries"], 0)
+
+    def test_settle(self):
+        p = {k: {"tries": 0} for k in ("ok", "skip", "bad")}
+        self.assertFalse(ab.settle(p, "ok", "OK"))
+        self.assertFalse(ab.settle(p, "skip", "SKIP already stereo AAC first"))
+        self.assertFalse(ab.settle(p, "bad", "FAIL x"))
+        self.assertEqual(list(p), ["bad"])
+        self.assertTrue(ab.settle(p, "bad", "FAIL x"))
+        self.assertEqual(p, {})
+
+    def test_arr_down_keeps_the_cursor(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ab, "STATE", d), mock.patch.object(ab, "PAUSE", f"{d}/PAUSE"), \
+                mock.patch.object(ab.os.path, "ismount", return_value=True), \
+                mock.patch.object(ab.shutil, "disk_usage", return_value=mock.Mock(free=10**13)), \
+                mock.patch.object(ab, "arr", side_effect=OSError("down")):
+            with self.assertRaises(OSError):
+                ab.run_new()
+            self.assertFalse(os.path.exists(f"{d}/new.json"))
+
+    def test_plex_unreachable_leaves_files_pending(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ab, "STATE", d), mock.patch.object(ab, "DONE", f"{d}/done"), \
+                mock.patch.object(ab, "PAUSE", f"{d}/PAUSE"), mock.patch.object(ab.os.path, "ismount", return_value=True), \
+                mock.patch.object(ab.shutil, "disk_usage", return_value=mock.Mock(free=10**13)), \
+                mock.patch.object(ab, "arr", side_effect=lambda app, path: [rec(f"{d}/a.mkv")] if app == "sonarr" else []), \
+                mock.patch.object(ab, "playing", side_effect=OSError("r9 off")):
+            open(f"{d}/a.mkv", "w").close()
+            self.assertEqual(ab.run_new(), [])
+            with open(f"{d}/new.json") as fh:
+                self.assertEqual(len(json.load(fh)["pending"]), 1)
 
 
 if __name__ == "__main__":

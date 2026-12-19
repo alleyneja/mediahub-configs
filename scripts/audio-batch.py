@@ -2,12 +2,13 @@
 """Add a stereo AAC track to the most-watched part of the library (mediahub-issues #97). Run on production.
 
   audio-batch.py list    build ~/audio-batch/list.json (top 15 shows by Plex plays, then every played movie)
+  audio-batch.py new     convert what Sonarr/Radarr imported since the last `new` run (hourly cron).
   audio-batch.py run     convert them one at a time; safe to stop and start again. `touch ~/audio-batch/PAUSE` stops it.
 
 Each file goes through add-stereo-audio.sh, which keeps a copy of the original until its checks pass; this script
 then deletes that copy (Jay approved rolling deletion on 2026-12-12), and has Plex and Sonarr/Radarr re-read the file.
 """
-import collections, json, os, re, shlex, shutil, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
+import collections, fcntl, json, os, re, shlex, shutil, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.expanduser("~/audio-batch")
@@ -15,6 +16,7 @@ LIST, DONE, PAUSE = f"{STATE}/list.json", f"{STATE}/done.tsv", f"{STATE}/PAUSE"
 BACKUPS = "/mnt/media/downloads/audio-pilot/originals"
 R9 = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "HostKeyAlias=192.168.0.149", "jay@192.168.0.22"]
 MIN_FREE = 500e9
+FIRST_SINCE = "2026-12-12T00:00:00Z"   # the batch list was built this day
 
 # Runs on r9: the Plex token stays there.
 PLEX = r'''
@@ -119,7 +121,125 @@ def note(path, outcome):
     print(f"{outcome}: {path}", flush=True)
 
 
+def convert_one(item):
+    """Convert one file and tell Plex and the *arr. Returns "OK", "SKIP why" or "FAIL why"."""
+    path = item["path"]
+    if not os.path.exists(path):
+        return "SKIP gone"
+    if not path.endswith((".mkv", ".mp4")):
+        return "SKIP not an mkv or mp4"
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                            "stream=codec_name,channels:stream_tags=language:stream_disposition=default", "-of", "json", path],
+                           capture_output=True, text=True, timeout=600)
+    if probe.returncode:
+        return "FAIL cannot read"
+    streams = json.loads(probe.stdout).get("streams", [])
+    why = skip_reason(streams)
+    if why:
+        return f"SKIP {why}"
+    subprocess.run([os.path.join(HERE, "add-stereo-audio.sh"), path], stdin=subprocess.DEVNULL, capture_output=True,
+                   env={**os.environ, "SRC_TRACK": str(source_track(streams))})
+    backup = os.path.join(BACKUPS, os.path.relpath(path, "/mnt/media"))
+    now = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,channels", "-of", "csv=p=0", path],
+                         capture_output=True, text=True, timeout=600).stdout.strip().rstrip(",")
+    if now != "aac,2" or not os.path.exists(backup):
+        return "FAIL see ~/logs/add-stereo-audio.log"
+    os.remove(backup)                      # the new file passed the stream-count and length checks before it replaced this
+    try:
+        plex_reread(path)
+        arr(item["app"], "command", {"name": "RescanMovie", "movieId": item["id"]} if item["app"] == "radarr"
+            else {"name": "RescanSeries", "seriesId": item["id"]})
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"converted, but Plex/{item['app']} could not be told: {e}", flush=True)
+    return "OK"
+
+
+def only_one_at_a_time():
+    """Holds a lock for the life of the returned file; the batch and the new-downloads job never convert together."""
+    os.makedirs(STATE, exist_ok=True)
+    fh = open(f"{STATE}/new.lock", "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(0)
+    return fh
+
+
+def add_imports(pending, app, records):
+    """Add Sonarr/Radarr import history records to the pending files, keyed by path on this host."""
+    for r in records:
+        path = (r.get("data") or {}).get("importedPath")
+        if path:
+            pending[path.replace("/data/", "/mnt/media/", 1)] = {"app": app, "id": r["seriesId" if app == "sonarr" else "movieId"], "tries": 0}
+    return pending
+
+
+def settle(pending, path, outcome):
+    """Drop a finished file. A failed one is tried once more; True means it failed twice and should be reported."""
+    if outcome.startswith("FAIL"):
+        pending[path]["tries"] += 1
+        if pending[path]["tries"] < 2:
+            return False
+        del pending[path]
+        return True
+    del pending[path]
+    return False
+
+
+def save(path, data):
+    with open(path + ".tmp", "w") as fh:
+        json.dump(data, fh, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+def run_new(limit=None):
+    """Convert what Sonarr and Radarr imported since the last run. Returns the files that failed twice."""
+    lock = only_one_at_a_time()
+    if os.path.exists(PAUSE):
+        print("PAUSE file present; stopping", flush=True); return []
+    if not os.path.ismount("/mnt/nas"):
+        sys.exit("NAS not mounted; stopping")
+    if shutil.disk_usage("/mnt/media").free < MIN_FREE:
+        print("less than 500 GB free; stopping", flush=True); return []
+    state_file = f"{STATE}/new.json"
+    state = json.load(open(state_file)) if os.path.exists(state_file) else {"since": FIRST_SINCE, "pending": {}}
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    # both must answer before the cursor moves, or an import could be missed for good
+    found = {app: arr(app, f"history/since?date={state['since']}&eventType=downloadFolderImported") for app in ("sonarr", "radarr")}
+    pending = state["pending"]
+    for app, records in found.items():
+        add_imports(pending, app, records)
+    state["since"] = now
+    save(state_file, state)
+    print(f"{len(pending)} files pending", flush=True)
+    failed, done = [], 0
+    for path in list(pending):
+        if os.path.exists(PAUSE) or (limit is not None and done >= limit):
+            break
+        if not os.path.exists(path):           # deleted, or replaced under a new name that history will bring
+            del pending[path]; save(state_file, state); continue
+        try:
+            busy = playing()
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"cannot ask Plex what is playing ({e}); trying again next run", flush=True); break
+        if path.replace("/mnt/media/", "/data/media/", 1) in busy:
+            continue
+        if os.stat(path).st_nlink > 1:
+            print(f"also seeding, will take its space twice: {path}", flush=True)
+        try:
+            outcome = convert_one({**pending[path], "path": path})
+        except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+            outcome = f"FAIL {e}"
+        note(path, outcome)
+        done += outcome == "OK" or outcome.startswith("FAIL")
+        if settle(pending, path, outcome):
+            failed.append(path)
+        save(state_file, state)
+    return failed
+
+
 def run():
+    lock = only_one_at_a_time()
     items = json.load(open(LIST))
     # SKIP lines for reasons that no longer skip (first run: not an mkv, foreign first track, default not first) are looked at again
     retry = ("SKIP not an mkv", "SKIP first track is", "SKIP the default track is not")
@@ -142,37 +262,9 @@ def run():
         if item is None:
             time.sleep(300); continue
         todo.remove(item)
-        path = item["path"]
-        if not os.path.exists(path):
-            note(path, "SKIP gone"); continue
-        if not path.endswith((".mkv", ".mp4")):
-            note(path, "SKIP not an mkv or mp4"); continue
-        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
-                                "stream=codec_name,channels:stream_tags=language:stream_disposition=default", "-of", "json", path],
-                               capture_output=True, text=True, timeout=600)
-        if probe.returncode:
-            note(path, "FAIL cannot read"); continue
-        streams = json.loads(probe.stdout).get("streams", [])
-        why = skip_reason(streams)
-        if why:
-            note(path, f"SKIP {why}"); continue
-        subprocess.run([os.path.join(HERE, "add-stereo-audio.sh"), path], stdin=subprocess.DEVNULL, capture_output=True,
-                       env={**os.environ, "SRC_TRACK": str(source_track(streams))})
-        backup = os.path.join(BACKUPS, os.path.relpath(path, "/mnt/media"))
-        now = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,channels", "-of", "csv=p=0", path],
-                             capture_output=True, text=True, timeout=600).stdout.strip()
-        if now != "aac,2" or not os.path.exists(backup):
-            note(path, "FAIL see ~/logs/add-stereo-audio.log"); continue
-        os.remove(backup)                      # the new file passed the stream-count and length checks before it replaced this
-        note(path, "OK")
-        try:
-            plex_reread(path)
-            arr(item["app"], "command", {"name": "RescanMovie", "movieId": item["id"]} if item["app"] == "radarr"
-                else {"name": "RescanSeries", "seriesId": item["id"]})
-        except (OSError, subprocess.TimeoutExpired) as e:
-            print(f"converted, but Plex/{item['app']} could not be told: {e}", flush=True)
+        note(item["path"], convert_one(item))
     print("batch finished", flush=True)
 
 
 if __name__ == "__main__":
-    {"list": build_list, "run": run}[sys.argv[1]]()
+    {"list": build_list, "run": run, "new": run_new}[sys.argv[1]]()
