@@ -68,6 +68,29 @@ class AddStereo(unittest.TestCase):
             kind = run("ffprobe", "-v", "error", "-show_entries", "format=format_name", "-of", "default=nw=1:nk=1", f)
             self.assertIn("mp4", kind)             # still the container its name says
 
+    def convert(self, d, backups):
+        f = f"{d}/film.mkv"
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=3:s=128x72:r=10", "-f", "lavfi", "-i", "sine=d=3",
+            "-c:v", "mpeg4", "-c:a", "ac3", f)
+        with open(f, "rb") as fh:
+            before, inode = fh.read(), os.stat(f).st_ino
+        run(os.path.join(HERE, "add-stereo-audio.sh"), f, env={**os.environ, "BACKUPS": backups, "LOG": f"{d}/log"})
+        kept = os.path.normpath(backups + "/" + f)      # the script keeps the path under BACKUPS
+        self.assertNotEqual(os.stat(f).st_ino, inode, self.read(f"{d}/log"))
+        with open(kept, "rb") as fh:
+            self.assertEqual(fh.read(), before)
+        return os.stat(kept).st_ino, inode
+
+    def test_the_original_is_kept_without_copying_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            kept, original = self.convert(d, f"{d}/backups")
+            self.assertEqual(kept, original)                # a second name for the same data
+
+    def test_copies_the_original_when_it_cannot_be_linked(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory(dir="/dev/shm") as other:
+            self.assertNotEqual(os.stat(d).st_dev, os.stat(other).st_dev)
+            self.convert(d, other)
+
     def test_unreadable_cover_art_is_kept_and_does_not_fail_the_file(self):
         # the two Twilight films: poster attachments ffmpeg cannot parse, which it reads as 0x0 video
         with tempfile.TemporaryDirectory() as d:

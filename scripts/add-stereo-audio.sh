@@ -93,8 +93,10 @@ convert() {
   fi
   rel=${f#/mnt/media/}; bk="$BACKUPS/$rel"
   mkdir -p "$(dirname "$bk")"
-  # compare rather than trust an existing copy: a kill during the copy leaves a short one
-  if ! cmp -s "$f" "$bk"; then cp -p "$f" "$bk" && cmp -s "$f" "$bk" || { rm -f "$new" "$bk"; log "FAIL backup: $f"; return 1; }; fi
+  # The original is never written to, only replaced by name, so a second name (hard link) keeps it at no cost.
+  # Where a link is impossible, copy, and compare: a kill during the copy leaves a short one.
+  rm -f "$bk"
+  ln "$f" "$bk" 2>/dev/null || { cp -p "$f" "$bk" && cmp -s "$f" "$bk"; } || { rm -f "$new" "$bk"; log "FAIL backup: $f"; return 1; }
   [ "${PAUSE_CLEANING:-0}" = 1 ] && touch "$MARKER"
   # an *arr upgrade may have replaced the file while ffmpeg ran: never overwrite the newer one
   [ "$(stat -c %s:%Y "$f")" = "$before" ] || { rm -f "$new" "$bk"; log "FAIL source changed during conversion: $f"; return 1; }
