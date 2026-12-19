@@ -1,4 +1,4 @@
-# Stereo AAC on new downloads: design (Jay: design makes sense; not yet built)
+# Stereo AAC on new downloads: design (live since 2026-12-19)
 
 ## Why
 Jay wants every library file to play on any device (#97). Plex history showed Roku and Fire TV clients most often make
@@ -39,7 +39,7 @@ file that changed while it was working. After compression, check on a few files 
 default.
 
 ## Check it is worth it
-Two weeks after switch-on, compare Tautulli audio conversions before and after. If they have not dropped, turn it off.
+Switched on 2026-12-19; check due 2027-01-02. Two weeks after switch-on, compare Tautulli audio conversions before and after. If they have not dropped, turn it off.
 
 ## Left to the builder
 How "imported since last run" is stored, and log wording.
