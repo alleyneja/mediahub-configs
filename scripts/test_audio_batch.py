@@ -78,6 +78,14 @@ class NewImports(unittest.TestCase):
             with open(f"{d}/new.json") as fh:
                 self.assertEqual(len(json.load(fh)["pending"]), 1)
 
+    def test_failure_message(self):
+        paths = [f"/mnt/media/tv/Show/Episode number {i:03d} with a fairly long title.mkv" for i in range(100)]
+        msg = ab.failure_message(paths)
+        self.assertLess(len(msg), 1900)
+        self.assertIn("100 file", msg)
+        self.assertIn("Episode number 000", msg)
+        self.assertNotIn("/mnt/media", msg)
+
 
 if __name__ == "__main__":
     unittest.main()

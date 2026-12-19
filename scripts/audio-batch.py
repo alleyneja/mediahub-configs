@@ -16,6 +16,7 @@ LIST, DONE, PAUSE = f"{STATE}/list.json", f"{STATE}/done.tsv", f"{STATE}/PAUSE"
 BACKUPS = "/mnt/media/downloads/audio-pilot/originals"
 R9 = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "HostKeyAlias=192.168.0.149", "jay@192.168.0.22"]
 MIN_FREE = 500e9
+WEBHOOK_ENV = os.path.join(HERE, "lidarr-ytdl-audit.env")   # gitignored, #media-alerts
 FIRST_SINCE = "2026-12-12T00:00:00Z"   # the batch list was built this day
 
 # Runs on r9: the Plex token stays there.
@@ -192,6 +193,32 @@ def save(path, data):
     os.replace(path + ".tmp", path)
 
 
+def failure_message(paths):
+    lines = [f"**Stereo audio:** {len(paths)} file(s) failed twice; the originals are unchanged. Log: ~/logs/add-stereo-audio.log"]
+    for p in paths:
+        line = f"- {os.path.basename(p)}"
+        if len("\n".join(lines + [line])) > 1800:
+            lines.append("- ..."); break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def post(msg):
+    try:
+        url = next(l.split("=", 1)[1].strip() for l in open(WEBHOOK_ENV) if l.startswith("DISCORD_WEBHOOK_URL="))
+        urllib.request.urlopen(urllib.request.Request(url, data=json.dumps({"content": msg}).encode(),
+                               headers={"Content-Type": "application/json", "User-Agent": "mediahub"}), timeout=30)
+    except (OSError, StopIteration) as e:
+        print(f"not posted to Discord ({e}):\n{msg}", flush=True)
+
+
+def new():
+    """`new [--limit N]`"""
+    failed = run_new(int(sys.argv[3]) if sys.argv[2:3] == ["--limit"] else None)
+    if failed:
+        post(failure_message(failed))
+
+
 def run_new(limit=None):
     """Convert what Sonarr and Radarr imported since the last run. Returns the files that failed twice."""
     lock = only_one_at_a_time()
@@ -267,4 +294,4 @@ def run():
 
 
 if __name__ == "__main__":
-    {"list": build_list, "run": run, "new": run_new}[sys.argv[1]]()
+    {"list": build_list, "run": run, "new": new}[sys.argv[1]]()
