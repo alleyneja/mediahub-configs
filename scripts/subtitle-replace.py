@@ -163,11 +163,26 @@ def tier_of(rec):
 # Movie guard (per title, Jay 2026-11-17): the tool stops only when the movie it is working on is being watched, not for any movie.
 # The query returns JSON: the file name of every VOD movie session (paused ones too, a paused movie still has its file open),
 # how many movie sessions there are, and the total session count. Live TV is excluded (type "movie", live=1, /livetv key).
-MOVIE_QUERY = gate.PLEX_QUERY_TMPL % (
-    'v=[x for x in m.get(\\"Metadata\\",[]) if x.get(\\"type\\")==\\"movie\\" and x.get(\\"live\\")!=\\"1\\" '
-    'and not str(x.get(\\"key\\",\\"\\")).startswith(\\"/livetv\\")]; '
-    'print(json.dumps({\\"files\\":[p[\\"file\\"].split(\\"/\\")[-1] for x in v for md in x.get(\\"Media\\",[]) for p in md.get(\\"Part\\",[])],'
-    '\\"movies\\":len(v),\\"all\\":m.get(\\"size\\",0)}))')
+# A transcoding session reports no file, so it is looked up in the library by its id (2026-12-19: one such stream of
+# Dune blocked all movie work). Runs on r9 inside the double quotes of PLEX_QUERY_TMPL: no $ or backslashes here.
+MOVIE_PY = """
+import os, urllib.request
+def names(x):
+    return [p["file"].split("/")[-1] for md in x.get("Media", []) for p in md.get("Part", []) if p.get("file")]
+def library(key):
+    try:
+        req = urllib.request.Request("http://127.0.0.1:32400/library/metadata/%s" % int(key),
+                                     headers={"Accept": "application/json", "X-Plex-Token": os.environ["T"]})
+        return [n for x in json.load(urllib.request.urlopen(req, timeout=8))["MediaContainer"]["Metadata"] for n in names(x)]
+    except Exception:
+        return []
+v = [x for x in m.get("Metadata", []) if x.get("type") == "movie" and x.get("live") != "1"
+     and not str(x.get("key", "")).startswith("/livetv")]
+found = [names(x) or library(x.get("ratingKey")) for x in v]
+print(json.dumps({"files": [n for f in found for n in f], "movies": len(v), "all": m.get("size", 0),
+                  "unknown": sum(1 for f in found if not f)}))
+"""
+MOVIE_QUERY = "export " + gate.PLEX_QUERY_TMPL % MOVIE_PY.replace('"', '\\"')
 
 
 UNVERIFIABLE_AS_FAIL = False
@@ -197,7 +212,7 @@ def guard_decision(d, current, allow=False):
         return f"STOP: {d['movies']} movie stream(s) active ({d['all']} stream(s) in all); nothing further done" if d["movies"] > 0 else None
     if current in d["files"]:
         return THIS_MOVIE_MSG + "; nothing further done on it"
-    if d["movies"] > len(d["files"]):
+    if d.get("unknown", d["movies"] - len(d["files"])) > 0:
         return "STOP: a movie stream's file could not be identified; nothing further done"
     return None
 
