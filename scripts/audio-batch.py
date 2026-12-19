@@ -39,22 +39,40 @@ def plex(body, *args):
     return p.stdout
 
 
-def source_track(streams):
-    """Index (among the audio tracks) of the track the stereo one is built from: the default one, else the first.
-    That keeps the default language what it was; every original track stays in the file."""
-    for i, s in enumerate(streams):
-        if (s.get("disposition") or {}).get("default"):
-            return i
-    return 0
+# Sonarr/Radarr language names -> the codes ffprobe reports
+LANGUAGES = {name: set(codes.split()) for name, codes in {
+    "English": "eng en", "Japanese": "jpn ja", "Spanish": "spa es", "Chinese": "chi zho yue cmn zh", "Korean": "kor ko",
+    "French": "fre fra fr", "German": "ger deu de", "Polish": "pol pl", "Portuguese": "por pt", "Hungarian": "hun hu",
+    "Italian": "ita it", "Danish": "dan da"}.items()}
 
 
-def skip_reason(streams):
-    """None = convert. Files with a foreign first track or a default that is not first are converted too (2026-12-17): the stereo
-    track is built from the default track and every language stays, so which language plays by default does not change."""
+def lang(stream):
+    return (stream.get("tags") or {}).get("language") or "und"
+
+
+def source_track(streams, original=None):
+    """Index (among the audio tracks) of the track the stereo one is built from. The default one (else the first) when it
+    is English, untagged or the title's original language. A release that flags some other dub as default gives way to
+    the original language, else English. Every original track stays in the file."""
+    default = next((i for i, s in enumerate(streams) if (s.get("disposition") or {}).get("default")), 0)
+    own, english = LANGUAGES.get(original), LANGUAGES["English"]
+    if not streams or not own or lang(streams[default]) in own | english | {"und"}:
+        return default
+    for codes in (own, english):
+        for i, s in enumerate(streams):
+            title = ((s.get("tags") or {}).get("title") or "").lower()
+            if lang(s) in codes and "commentary" not in title and "description" not in title:
+                return i
+    return default
+
+
+def skip_reason(streams, original=None):
+    """None = convert. A file that already starts with stereo AAC is redone only if that track is in the wrong language."""
     if not streams:
         return "no audio track"
     first = streams[0]
-    if first.get("codec_name") == "aac" and first.get("channels") == 2:
+    if first.get("codec_name") == "aac" and first.get("channels") == 2 \
+            and lang(first) == lang(streams[source_track(streams, original)]):
         return "already stereo AAC first"
     return None
 
@@ -148,15 +166,17 @@ def convert_one(item):
     if not path.endswith((".mkv", ".mp4", ".m4v")):
         return "SKIP not an mkv or mp4"
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
-                            "stream=codec_name,channels:stream_tags=language:stream_disposition=default", "-of", "json", path],
+                            "stream=codec_name,channels:stream_tags=language,title:stream_disposition=default", "-of", "json", path],
                            capture_output=True, text=True, timeout=600)
     if probe.returncode:
         return "FAIL cannot read"
     streams = json.loads(probe.stdout).get("streams", [])
-    why = skip_reason(streams)
+    title = arr(item["app"], f"{'movie' if item['app'] == 'radarr' else 'series'}/{item['id']}")
+    original = (title.get("originalLanguage") or {}).get("name")
+    why = skip_reason(streams, original)
     if why:
         return f"SKIP {why}"
-    if not convert_file(path, source_track(streams)):
+    if not convert_file(path, source_track(streams, original)):
         return f"FAIL still running after {TIMEOUT // 3600} h; killed"
     backup = os.path.join(BACKUPS, os.path.relpath(path, "/mnt/media"))
     now = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,channels", "-of", "csv=p=0", path],

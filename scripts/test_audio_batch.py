@@ -34,6 +34,44 @@ class SkipReason(unittest.TestCase):
         self.assertIn("no audio", ab.skip_reason([]))
 
 
+class Language(unittest.TestCase):
+    """The default stays when it is English or the title's own language; a release flagging a dub does not decide."""
+    def test_a_dub_flagged_default_gives_way_to_the_original_language(self):
+        self.assertEqual(ab.source_track([a("eac3", 6, "ger", 1), a("eac3", 6, "eng")], "English"), 1)
+        self.assertEqual(ab.source_track([a("eac3", 6, "fre", 1), a("eac3", 6, "eng"), a("eac3", 6, "jpn")], "Japanese"), 2)
+
+    def test_english_or_original_default_is_left_alone(self):
+        self.assertEqual(ab.source_track([a("eac3", 6, "jpn"), a("eac3", 6, "eng", 1)], "Japanese"), 1)   # an English dub stays
+        self.assertEqual(ab.source_track([a("eac3", 6, "eng"), a("eac3", 6, "jpn", 1)], "Japanese"), 1)
+        self.assertEqual(ab.source_track([a("eac3", 6, "eng"), a("eac3", 6, "und", 1)], "English"), 1)
+
+    def test_english_when_the_original_is_not_in_the_file(self):
+        self.assertEqual(ab.source_track([a("ac3", 2, "cze", 1), a("ac3", 2, "eng")], "Korean"), 1)
+        self.assertEqual(ab.source_track([a("ac3", 2, "cze", 1), a("ac3", 2, "pol")], "English"), 0)
+        self.assertEqual(ab.source_track([a("ac3", 2, "ger", 1), a("ac3", 2, "eng")], None), 0)          # language unknown
+
+    def test_commentary_is_never_picked(self):
+        talk = {**a("ac3", 2, "eng"), "tags": {"language": "eng", "title": "Director's Commentary"}}
+        self.assertEqual(ab.source_track([a("eac3", 6, "ger", 1), talk, a("eac3", 6, "eng")], "English"), 2)
+
+    def test_stereo_aac_made_from_a_dub_is_redone(self):
+        done = [a("aac", 2, "ger", 1), a("eac3", 6, "ger"), a("eac3", 6, "eng")]
+        self.assertIsNone(ab.skip_reason(done, "English"))
+        self.assertEqual(ab.source_track(done, "English"), 2)
+        self.assertIn("already", ab.skip_reason([a("aac", 2, "jpn", 1), a("eac3", 6, "jpn"), a("eac3", 6, "eng")], "Japanese"))
+        self.assertIn("already", ab.skip_reason([a("aac", 2, "eng", 1), a("aac", 2, "ger"), a("eac3", 6, "eng")], "English"))
+
+    def test_convert_one_asks_the_arr_for_the_original_language(self):
+        streams = [a("eac3", 6, "ger", 1), a("eac3", 6, "eng")]
+        probe = mock.Mock(returncode=0, stdout=json.dumps({"streams": streams}))
+        with tempfile.NamedTemporaryFile(suffix=".mkv") as f, mock.patch.object(ab.subprocess, "run", return_value=probe), \
+                mock.patch.object(ab, "arr", return_value={"originalLanguage": {"name": "English"}}) as arr, \
+                mock.patch.object(ab, "convert_file", return_value=False) as convert:
+            ab.convert_one({"app": "radarr", "id": 3, "path": f.name})
+        arr.assert_called_with("radarr", "movie/3")
+        convert.assert_called_with(f.name, 1)
+
+
 def rec(path, series=7):
     return {"seriesId": series, "data": {"importedPath": path}}
 
