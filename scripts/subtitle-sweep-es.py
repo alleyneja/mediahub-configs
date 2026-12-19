@@ -59,6 +59,23 @@ def swap(es, backups, translate, check):
             shutil.copy2(keep, es)
 
 
+def take_turn(rep, want, wait=1800, sleep=time.sleep, now=time.time):
+    """Every lane lock, or None. The backlog --loop holds its lock nearly all the time and only lets go between passes
+    when `want` exists, so ask and wait; a single try would hardly ever succeed."""
+    start = now()
+    os.makedirs(os.path.dirname(want), exist_ok=True)
+    open(want, "w").close()
+    try:
+        while True:
+            lock = rep.acquire(*rep.LANE_LOCKS)
+            if lock or now() - start >= wait:
+                return lock
+            sleep(10)
+    finally:
+        if os.path.exists(want):
+            os.remove(want)
+
+
 def build():
     paths = set()
     for line in open(os.path.expanduser("~/subtitle-sweep/ledger.jsonl")):
@@ -100,6 +117,7 @@ class Tools:
         self.rep = load("rep", "subtitle-replace.py")
         self.tv = load("tv", "subtitle-replace-tv.py")
         self.tr = load("tr", "../stacks/arr-stack/scripts/bazarr-translate-missing-es.py")
+        self.want = load("enforce", "subtitle-enforce.py").WANT
 
     def row(self, video):
         """(kind, id, series id, title) from Bazarr, or None."""
@@ -133,7 +151,7 @@ class Tools:
 
     def fix_english(self, video):
         kind, item, series, title = self.row(video)
-        lock = self.rep.acquire(*self.rep.LANE_LOCKS)
+        lock = take_turn(self.rep, self.want)
         if lock is None:
             return "locked"
         try:

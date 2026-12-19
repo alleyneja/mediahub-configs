@@ -86,5 +86,38 @@ class Translate(unittest.TestCase):
             self.assertEqual(fh.read(), "old")
 
 
+class Turn(unittest.TestCase):
+    """The backlog lane holds its lock nearly all the time; it only steps aside when the want-lock file exists."""
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.want = f"{self.d.name}/want-lock"
+        self.clock = 0
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def wait(self, free_after):
+        seen = []
+
+        class Rep:
+            LANE_LOCKS = ("new", "backlog")
+
+            def acquire(_, *lanes):
+                seen.append(os.path.exists(self.want))
+                return "lock" if len(seen) > free_after else None
+
+        def sleep(s):
+            self.clock += s
+        return sw.take_turn(Rep(), self.want, wait=60, sleep=sleep, now=lambda: self.clock), seen
+
+    def test_asks_the_backlog_lane_to_step_aside_and_waits(self):
+        lock, seen = self.wait(free_after=2)
+        self.assertEqual((lock, seen[-1], os.path.exists(self.want)), ("lock", True, False))
+
+    def test_gives_up_after_a_while_and_withdraws_the_request(self):
+        lock, _ = self.wait(free_after=10 ** 6)
+        self.assertEqual((lock, os.path.exists(self.want)), (None, False))
+
+
 if __name__ == "__main__":
     unittest.main()
