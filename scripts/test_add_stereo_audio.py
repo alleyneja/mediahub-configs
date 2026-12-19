@@ -56,6 +56,18 @@ class AddStereo(unittest.TestCase):
             # measured: the script's own mix gives -10.6 dB here, ffmpeg's default downmix -9.2 dB
             self.assertAlmostEqual(peak, -10.6, delta=0.6, msg=self.read(log))
 
+    def test_m4v_is_converted(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, log = f"{d}/episode.m4v", f"{d}/log"
+            run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=3:s=128x72:r=10", "-f", "lavfi", "-i", "sine=d=3",
+                "-c:v", "mpeg4", "-c:a", "ac3", "-f", "mp4", f)
+            run(os.path.join(HERE, "add-stereo-audio.sh"), f, env={**os.environ, "BACKUPS": f"{d}/backups", "LOG": log})
+            audio = run("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name",
+                        "-of", "default=nw=1:nk=1", f).split()
+            self.assertEqual(audio, ["aac"], self.read(log))
+            kind = run("ffprobe", "-v", "error", "-show_entries", "format=format_name", "-of", "default=nw=1:nk=1", f)
+            self.assertIn("mp4", kind)             # still the container its name says
+
 
 if __name__ == "__main__":
     unittest.main()

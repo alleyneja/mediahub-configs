@@ -86,6 +86,17 @@ class NewImports(unittest.TestCase):
         self.assertIn("Episode number 000", msg)
         self.assertNotIn("/mnt/media", msg)
 
+    def test_nas_dropping_mid_run_keeps_pending(self):
+        # mounted at the start, gone afterwards: missing files must not be read as deleted
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ab, "STATE", d), mock.patch.object(ab, "PAUSE", f"{d}/PAUSE"), \
+                mock.patch.object(ab.os.path, "ismount", side_effect=[True, False, False]), \
+                mock.patch.object(ab.shutil, "disk_usage", return_value=mock.Mock(free=10**13)), \
+                mock.patch.object(ab, "arr", side_effect=lambda app, path: [rec(f"{d}/gone.mkv")] if app == "sonarr" else []):
+            with self.assertRaises(SystemExit):
+                ab.run_new()
+            with open(f"{d}/new.json") as fh:
+                self.assertEqual(len(json.load(fh)["pending"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

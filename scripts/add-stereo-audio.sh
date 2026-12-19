@@ -32,7 +32,7 @@ wait_for_r9() {
 
 convert() {
   local f=$1 new="$1.new" rel bk first channels src=${SRC_TRACK:-0} fmt=matroska maps="-map 0:t?" n i
-  [[ $f == *.mp4 ]] && { fmt=mp4; maps=""; }
+  [[ $f == *.mp4 || $f == *.m4v ]] && { fmt=mp4; maps=""; }
   first=$(ffprobe -v error -select_streams "a:$src" -show_entries stream=codec_name,channels -of csv=p=0 "$f") || return 1
   first=${first%,}   # ffprobe ends the line with a comma when the track carries side data
   channels=${first#*,}

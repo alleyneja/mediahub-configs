@@ -127,7 +127,7 @@ def convert_one(item):
     path = item["path"]
     if not os.path.exists(path):
         return "SKIP gone"
-    if not path.endswith((".mkv", ".mp4")):
+    if not path.endswith((".mkv", ".mp4", ".m4v")):
         return "SKIP not an mkv or mp4"
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
                             "stream=codec_name,channels:stream_tags=language:stream_disposition=default", "-of", "json", path],
@@ -243,6 +243,8 @@ def run_new(limit=None):
     for path in list(pending):
         if os.path.exists(PAUSE) or (limit is not None and done >= limit):
             break
+        if not os.path.ismount("/mnt/nas"):   # a run lasts days; without the NAS every file looks deleted
+            sys.exit("NAS not mounted; stopping")
         if not os.path.exists(path):           # deleted, or replaced under a new name that history will bring
             del pending[path]; save(state_file, state); continue
         try:
