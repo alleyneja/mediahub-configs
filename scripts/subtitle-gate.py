@@ -154,16 +154,17 @@ def read_ledger():
 # ---------------------------------------------------------------- measurement (inside the bazarr container)
 def measure(items):
     work = tempfile.mkdtemp(prefix="gate-")
+    tag = os.path.basename(work)          # lanes run at the same time: nothing in the container may be shared
+    jobs_c, out_c = f"/tmp/{tag}.jobs.json", f"/tmp/{tag}.out.jsonl"
     jobs = [{"title": f"j{i}", "variant": "live", "srt": it["sub_c"], "video": it["video_c"]} for i, it in enumerate(items)]
     json.dump(jobs, open(f"{work}/jobs.json", "w"))
     try:
         subprocess.run(["docker", "cp", MEASURER, f"{CONTAINER}:/tmp/measure_container.py"], check=True, capture_output=True)
-        subprocess.run(["docker", "cp", f"{work}/jobs.json", f"{CONTAINER}:/tmp/gate_jobs.json"], check=True, capture_output=True)
-        subprocess.run(["docker", "exec", CONTAINER, "rm", "-f", "/tmp/gate_out.jsonl"], check=True, capture_output=True)
+        subprocess.run(["docker", "cp", f"{work}/jobs.json", f"{CONTAINER}:{jobs_c}"], check=True, capture_output=True)
         subprocess.run(["docker", "exec", "-e", "PYTHONPATH=/app/bazarr/bin/libs", CONTAINER, "nice", "-n", "19", "python3",
-                        "/tmp/measure_container.py", "/tmp/gate_jobs.json", "/tmp/gate_out.jsonl", "1"],
+                        "/tmp/measure_container.py", jobs_c, out_c, "1"],
                        check=True, capture_output=True, text=True, timeout=3600)
-        subprocess.run(["docker", "cp", f"{CONTAINER}:/tmp/gate_out.jsonl", f"{work}/out.jsonl"], check=True, capture_output=True)
+        subprocess.run(["docker", "cp", f"{CONTAINER}:{out_c}", f"{work}/out.jsonl"], check=True, capture_output=True)
         res = {}
         for l in open(f"{work}/out.jsonl"):
             r = json.loads(l)
@@ -171,6 +172,7 @@ def measure(items):
         return {items[int(k[1:])]["sub"]: v for k, v in res.items()}
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        subprocess.run(["docker", "exec", CONTAINER, "rm", "-f", jobs_c, out_c], capture_output=True)
 
 
 # ---------------------------------------------------------------- reporting
