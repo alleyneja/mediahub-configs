@@ -10,8 +10,8 @@
 # the episode r9 is cleaning to finish, so the GPU and the disks are not busy together (UPS limit).
 set -uo pipefail
 MARKER=/mnt/media/downloads/.pause-subremove
-BACKUPS=/mnt/media/downloads/audio-pilot/originals
-LOG=$HOME/logs/add-stereo-audio.log
+BACKUPS=${BACKUPS:-/mnt/media/downloads/audio-pilot/originals}
+LOG=${LOG:-$HOME/logs/add-stereo-audio.log}
 R9=(ssh -o BatchMode=yes -o HostKeyAlias=192.168.0.149 jay@192.168.0.22)
 TITLE="Stereo AAC (compatible)"
 
@@ -34,6 +34,7 @@ convert() {
   local f=$1 new="$1.new" rel bk first channels src=${SRC_TRACK:-0} fmt=matroska maps="-map 0:t?" n i
   [[ $f == *.mp4 ]] && { fmt=mp4; maps=""; }
   first=$(ffprobe -v error -select_streams "a:$src" -show_entries stream=codec_name,channels -of csv=p=0 "$f") || return 1
+  first=${first%,}   # ffprobe ends the line with a comma when the track carries side data
   channels=${first#*,}
   n=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$f" | wc -l)
   if [ "$src" = 0 ] && [ "$first" = "aac,2" ]; then log "SKIP already aac stereo first: $f"; return 0; fi
@@ -50,8 +51,10 @@ convert() {
     rm -f "$new"; log "FAIL ffmpeg: $f"; return 1
   fi
   local d1 d2 n1 n2
+  # picture, sound and subtitle tracks only: for .mp4 ffmpeg writes the chapter list as an extra "data" track
+  count() { ffprobe -v error -show_entries stream=codec_type -of default=nw=1:nk=1 "$1" | grep -cE '^(video|audio|subtitle)$'; }
   d1=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f"); d2=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$new")
-  n1=$(ffprobe -v error -show_entries stream=index -of csv=p=0 "$f" | wc -l); n2=$(ffprobe -v error -show_entries stream=index -of csv=p=0 "$new" | wc -l)
+  n1=$(count "$f"); n2=$(count "$new")
   if [ "$n2" != $((n1 + 1)) ] || ! awk -v a="$d1" -v b="$d2" 'BEGIN{d=a-b; exit !(d<0.5 && d>-0.5)}'; then
     rm -f "$new"; log "FAIL check (streams $n1->$n2, seconds $d1->$d2): $f"; return 1
   fi
