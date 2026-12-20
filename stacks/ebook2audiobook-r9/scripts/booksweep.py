@@ -7,15 +7,18 @@
     booksweep.py --approve ID clear a hold and trust that file
     booksweep.py --retry ID   forget a book's failures
 
-Runs on mediahub-r9. Calibre is read through its content server, never metadata.db (the
+Runs on mediahub-r9. Calibre's metadata.db is copied before reading, never opened in place (the
 pool cannot mmap). Spec: docs/superpowers/specs/2026-12-20-ebook-library-and-auto-audiobooks-design.md
 """
 import json
 import os
 import re
+import shutil
+import sqlite3
 import ssl
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -25,7 +28,6 @@ from pathlib import Path
 from bookcheck import check_text, has_audiobook, norm_author, norm_title
 
 HERE = Path(__file__).resolve().parent
-CALIBRE = 'http://192.168.0.21:18091'
 LIBRARY = '/mnt/media/ebooks/calibre-library'
 AUDIOBOOKS = Path('/mnt/media/audiobooks/bookshelf')
 STAGING = Path('/srv/docker/ebook2audiobook/ebooks')
@@ -84,19 +86,32 @@ def get_json(url, headers=None, cafile=None):
 
 
 def calibre_books():
-    ids = get_json(f'{CALIBRE}/ajax/search?num=10000')['book_ids']
+    """Read a private copy of metadata.db (plus its WAL), so books written by any program show
+    up and the live database is never opened through the pool."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for suffix in ('', '-wal'):
+            source = f'{LIBRARY}/metadata.db{suffix}'
+            if not suffix or os.path.exists(source):
+                shutil.copyfile(source, f'{tmp}/metadata.db{suffix}')
+        db = sqlite3.connect(f'{tmp}/metadata.db')
+        try:
+            if db.execute('pragma quick_check').fetchone()[0] != 'ok':
+                raise RuntimeError('metadata.db copy is damaged (written during the copy?); next run will retry')
+            rows = db.execute("""
+                select b.id, b.title, b.path,
+                  (select a.name from books_authors_link l join authors a on a.id = l.author
+                   where l.book = b.id order by l.id limit 1),
+                  (select name from data where book = b.id and format = 'EPUB')
+                from books b""").fetchall()
+        finally:
+            db.close()
     books = []
-    for i in range(0, len(ids), 100):
-        chunk = get_json(f'{CALIBRE}/ajax/books?ids=' + ','.join(map(str, ids[i:i + 100])))
-        for book_id, m in chunk.items():
-            if not m:
-                continue
-            epub = (m.get('format_metadata') or {}).get('epub', {}).get('path')
-            epub = epub and LIBRARY + epub.removeprefix('/library')
-            if epub and not os.path.isfile(epub):
-                epub = None
-            mtime = os.path.getmtime(epub) if epub else 0.0
-            books.append(Book(int(book_id), m['title'], (m.get('authors') or ['Unknown'])[0], epub, mtime))
+    for book_id, title, path, author, name in rows:
+        epub = f'{LIBRARY}/{path}/{name}.epub' if name else None
+        if epub and not os.path.isfile(epub):
+            epub = None
+        books.append(Book(book_id, title, (author or 'Unknown').replace('|', ','), epub,
+                          os.path.getmtime(epub) if epub else 0.0))
     return books
 
 
@@ -135,11 +150,18 @@ def safe(name):
     return re.sub(r'[/\\:*?"<>|]', '_', name).strip(' .') or 'Unknown'
 
 
+def busy():
+    """A conversion container from a killed run, or a manual one, may still be going; bench.sh
+    would wipe its working folder."""
+    return bool(subprocess.run(['docker', 'ps', '-q', '-f', 'name=e2a-bench-'],
+                               capture_output=True, text=True, check=True).stdout.strip())
+
+
 def convert(book):
     """Exit status of the converter: 0 copied, 75 gave up waiting for the GPU, else failed."""
     name = f'sweep-{book.id}.epub'
     subprocess.run(['python3', '-I', str(HERE / 'prep_epub.py'), book.epub, str(STAGING / name)], check=True)
-    dest = AUDIOBOOKS / safe(book.author) / safe(book.title.split(':')[0])
+    dest = AUDIOBOOKS / safe(book.author) / (safe(book.title.split(':')[0]) + ' (George)')
     return subprocess.run([str(HERE / 'run_when_gpu_free.sh'), f'sweep-{book.id}', f'/app/ebooks/{name}', str(dest)],
                           env={**os.environ, 'QUIET': '1', 'MAX_WAIT_H': '6'}).returncode
 
@@ -190,7 +212,7 @@ def main(argv):
         for b, _ in held:
             state[str(b.id)]['reported'] = True
         save_state(state)
-    if not book:
+    if not book or busy():
         return
     print(datetime.now().isoformat(timespec='seconds'), 'converting', book.id, book.title, flush=True)
     try:
@@ -207,8 +229,12 @@ def main(argv):
         status = 'failed' if attempts >= MAX_ATTEMPTS else 'approved' if previous.get('status') == 'approved' else 'retry'
         state[str(book.id)] = entry_for(book, status=status, attempts=attempts, reason='conversion failed')
         if status == 'failed':
-            post(env, f'**Gave up** on #{book.id} {book.title[:80]} after {attempts} tries. Log: r9 ~/logs/booksweep.log')
-            state[str(book.id)]['reported'] = True
+            save_state(state)  # first: a Discord outage must not reset the attempt count
+            try:
+                post(env, f'**Gave up** on #{book.id} {book.title[:80]} after {attempts} tries. Log: r9 ~/logs/booksweep.log')
+                state[str(book.id)]['reported'] = True
+            except OSError as e:
+                print('could not post:', e, flush=True)  # the daily summary picks it up
     save_state(state)
 
 

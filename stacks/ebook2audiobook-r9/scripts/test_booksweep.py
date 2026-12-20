@@ -1,5 +1,9 @@
+import os
+import sqlite3
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
 import booksweep
@@ -49,6 +53,59 @@ class Choose(unittest.TestCase):
         check.return_value = 'wrong book'
         state = {'1': {'status': 'approved', 'file_mtime': BOOK.mtime}}
         self.assertEqual(self.pick([BOOK], state=state)[0].id, 1)
+
+class Library(unittest.TestCase):
+    def test_reads_a_copy_including_unflushed_writes(self):
+        root = Path(tempfile.mkdtemp())
+        db = sqlite3.connect(root / 'metadata.db')
+        db.executescript('''pragma journal_mode=wal; pragma wal_autocheckpoint=0;
+            create table books(id integer primary key, title text, path text);
+            create table authors(id integer primary key, name text);
+            create table books_authors_link(id integer primary key, book int, author int);
+            create table data(id integer primary key, book int, format text, name text);
+            insert into books values(7,'Dune','A/Dune (7)'), (8,'Gone','A/Gone (8)');
+            insert into authors values(1,'Frank Herbert');
+            insert into books_authors_link values(1,7,1), (2,8,1);
+            insert into data values(1,7,'EPUB','Dune - Frank Herbert'), (2,8,'EPUB','Gone - x');''')
+        db.commit()
+        (root / 'A/Dune (7)').mkdir(parents=True)
+        (root / 'A/Dune (7)/Dune - Frank Herbert.epub').write_bytes(b'x')
+        with mock.patch.object(booksweep, 'LIBRARY', str(root)):
+            books = {b.id: b for b in booksweep.calibre_books()}
+        self.assertEqual((books[7].title, books[7].author), ('Dune', 'Frank Herbert'))
+        self.assertTrue(os.path.isfile(books[7].epub))
+        self.assertIsNone(books[8].epub)
+        db.close()
+
+
+class Run(unittest.TestCase):
+    def setUp(self):
+        self.state = Path(tempfile.mkdtemp()) / 'state.json'
+        for name, value in (('STATE', self.state), ('load_env', lambda: {}), ('calibre_books', lambda: [BOOK]),
+                            ('abs_audiobooks', lambda env: [('x', 'y')]), ('check_text', lambda *a: None),
+                            ('busy', lambda: False)):
+            patcher = mock.patch.object(booksweep, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_george_gets_his_own_folder(self):
+        with mock.patch.object(booksweep.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            booksweep.convert(BOOK)
+        self.assertTrue(run.call_args.args[0][-1].endswith('/Frank Herbert/Dune (George)'))
+
+    def test_waits_while_another_conversion_runs(self):
+        with mock.patch.object(booksweep, 'busy', lambda: True), mock.patch.object(booksweep, 'convert') as convert:
+            booksweep.main([])
+        convert.assert_not_called()
+
+    def test_gave_up_is_saved_even_if_discord_is_down(self):
+        booksweep.save_state({'1': {'status': 'retry', 'attempts': 2, 'file_mtime': BOOK.mtime}})
+        with mock.patch.object(booksweep, 'convert', return_value=1), \
+                mock.patch.object(booksweep, 'post', side_effect=OSError('discord down')):
+            booksweep.main([])
+        entry = booksweep.load_state()['1']
+        self.assertEqual((entry['status'], entry['attempts'], entry.get('reported')), ('failed', 3, None))
 
 
 if __name__ == '__main__':

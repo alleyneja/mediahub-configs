@@ -30,6 +30,21 @@ class Matching(unittest.TestCase):
         self.assertEqual(norm_author('J. K. Rowling'), norm_author('J.K. Rowling'))
         self.assertEqual(norm_author('Tony Dungy, Nathan Whitaker'), norm_author('Tony Dungy'))
 
+    def test_spellings_seen_in_audiobookshelf(self):
+        for title, author, a_title, a_author in (
+                ('The Body Keeps the Score: Brain, Mind', 'Bessel van der Kolk', 'The Body Keeps the Score', 'Bessel van der Kolk M.D.'),
+                ('Moby Dick', 'Herman Melville', 'Moby-Dick; or, The Whale', 'Herman Melville'),
+                ('Money', 'Anthony Robbins', 'Money: Master the Game', 'Tony Robbins'),
+                ('The Intelligent Investor Rev Ed._ The Definitive Book', 'Benjamin Graham', 'The Intelligent Investor Rev Ed.', 'Benjamin Graham'),
+                ('The Obstacle Is the Way: The Timeless Art of Turning', 'Ryan Holiday',
+                 'The Obstacle Is the Way The Timeless Art of Turning (Unabridged)', 'Ryan Holiday'),
+                ('Nineteen Eighty-Four', 'George Orwell', '1984', 'George Orwell')):
+            self.assertTrue(has_audiobook(title, author, [(a_title, a_author)]), title)
+
+    def test_a_sequel_is_not_the_first_book(self):
+        self.assertFalse(has_audiobook('Foundation', 'Isaac Asimov', [('Foundation and Empire', 'Isaac Asimov')]))
+        self.assertFalse(has_audiobook('Dune: Messiah', 'Frank Herbert', [('Children of Dune', 'Frank Herbert')]))
+
     def test_has_audiobook(self):
         self.assertTrue(has_audiobook('Mastery', 'Robert Greene', [('Mastery (George)', 'Robert Greene')]))
         self.assertTrue(has_audiobook('Dare to Lead: Brave Work', 'Brené Brown', [('Dare to Lead', 'Brene Brown')]))

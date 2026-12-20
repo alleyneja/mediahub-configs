@@ -20,10 +20,19 @@ def _plain(s):
     return re.sub(r'[^a-z0-9]', '', s.replace('&', 'and'))
 
 
+ALIASES = {'nineteeneightyfour': '1984'}
+
+
+def _title_parts(title):
+    """(main title, main title plus subtitle), both normalised."""
+    title = re.sub(r'\s*\((george|unabridged)\)', '', title, flags=re.I).strip()
+    title = re.sub(r'^(the|a|an)\s+', '', title, flags=re.I)
+    main, full = _plain(re.split(r'[:;(_]', title)[0]), _plain(title)
+    return ALIASES.get(main, main), ALIASES.get(full, full)
+
+
 def norm_title(title):
-    title = re.sub(r'\s*\(george\)\s*$', '', title, flags=re.I)
-    title = re.split(r'[:(]', title)[0].strip()
-    return _plain(re.sub(r'^(the|a|an)\s+', '', title, flags=re.I))
+    return _title_parts(title)[0]
 
 
 def _first_author(author):
@@ -31,12 +40,25 @@ def _first_author(author):
 
 
 def norm_author(author):
-    return _plain(_first_author(author))
+    """Surname of the first author: "Tony Robbins" and "Anthony Robbins" are one person here,
+    because a title has to match as well."""
+    name = re.sub(r'(?i)\b(m\.?d\.?|ph\.?d\.?|jr\.?|sr\.?)(?=\W|$)', ' ', _first_author(author))
+    words = [w for w in (_plain(w) for w in re.split(r'[\s.]+', name)) if w]
+    return words[-1] if words else ''
+
+
+def _same_title(a, b):
+    (main_a, full_a), (main_b, full_b) = _title_parts(a), _title_parts(b)
+    if main_a == main_b:
+        return True
+    # one side wrote the subtitle without a colon
+    return ((full_b.startswith(main_a) and full_a.startswith(full_b) and full_a != main_a)
+            or (full_a.startswith(main_b) and full_b.startswith(full_a) and full_b != main_b))
 
 
 def has_audiobook(title, author, abs_items):
-    want = (norm_title(title), norm_author(author))
-    return any((norm_title(t), norm_author(a)) == want for t, a in abs_items)
+    who = norm_author(author)
+    return any(norm_author(a) == who and _same_title(title, t) for t, a in abs_items)
 
 
 def _documents(path):
@@ -99,7 +121,7 @@ def check_text(epub_path, title, author, pages):
     if not _has_title_line(docs[:8], norm_title(title), _publisher_labels(epub_path)):
         return 'its title page does not show this title'
     edges = _plain(' '.join(ln for _, lines in docs[:8] + docs[-3:] for ln in lines))
-    if _plain(_first_author(author).split()[-1]) not in edges:
+    if norm_author(author) not in edges:
         return 'the author is not named inside'
     words = [w for _, lines in docs for ln in lines for w in re.findall(r'\w+', ln.lower())]
     english = sum(w in ENGLISH for w in words)
