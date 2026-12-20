@@ -4,7 +4,7 @@ Date: 2026-12-20. Status: approved 2026-12-20.
 
 ## Why
 
-The Calibre library is small (about 90 entries), so there is little to discover. Growing it
+The Calibre library is small (73 entries), so there is little to discover. Growing it
 widely, with an audiobook for every book, gives more chances to find one that grips. Some
 misses are expected and fine: the aim is to learn what works, not to pick only hits.
 
