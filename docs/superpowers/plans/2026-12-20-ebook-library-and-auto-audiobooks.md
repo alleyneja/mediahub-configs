@@ -42,7 +42,8 @@
 `check_text` rules. Calibre rewrites the EPUB's metadata to match its own labels, so only the contents count:
 1. The normalised title is a line (or two or three consecutive lines) of its own in the first 8 spine documents. Ignore contents pages and "also by" lists (documents matching `prep_epub.DEFAULT_DROP`).
 2. The author's surname appears in the first 8 or last 3 documents.
-3. At least 5,000 words. When `pages` is known, words are within 0.5 to 2.0 times `pages * 275`.
+3. The text is English (common English words far outnumber German, Spanish or French ones). Add a test with a German EPUB: a German edition has really been imported under an English label.
+4. At least 5,000 words. When `pages` is known, words are within 0.5 to 2.0 times `pages * 275`.
 
 - [ ] **Step 1: Write failing tests.** Build tiny EPUBs in a temp dir with a helper `make_epub(docs: list[str]) -> str`.
 
