@@ -66,3 +66,18 @@ the compose file (British `b*` voices use `en-gb`, American `a*` voices use `en-
 - Some chapter titles keep a leftover `[break]` tag.
 - No VRAM wait or retry: if the GPU is full it fails with CUDA OOM at model load (exit 1). On
   2026-12-03 the lyrics re-timer held 10 of 16 GB for 11 h. Use run_when_gpu_free.sh for big books.
+
+## The sweep: every Calibre EPUB gets an audiobook
+
+`scripts/booksweep.py` runs from r9's crontab every 30 minutes under `flock` and converts at most one
+missing book per run. `--dry-run` shows what it would do. A daily `--summary` posts to Discord
+`#book-conversions`; problems post as they happen.
+
+- **Held** books are not converted: no EPUB, or the contents do not look like the labelled book
+  (title page, author, English, length). If the file is fine, `booksweep.py --approve <calibre id>`.
+- **Failed** after three tries: see `~/logs/booksweep.log`, then `--retry <calibre id>`.
+- State is in `~/booksweep/state.json` on r9. Replacing a book's file clears a hold or failure.
+- George's copies go to `<Author>/<Title> (George)`. **Keep the suffix**: without it they share a
+  folder with a human narration and Audiobookshelf merges the two.
+- It reads a **copy** of `metadata.db`. Do not point it at the live file (no mmap on the pool), and do
+  not switch to the content server, which may not see books uploaded through the Calibre web page.
