@@ -22,6 +22,7 @@ MAX_WAIT_H=${MAX_WAIT_H:-48}
 set -a; . "$here/../ebook2audiobook.env"; set +a
 
 notify() {  # message text
+  [ "${QUIET:-0}" = 1 ] && return 0   # booksweep.py does its own reporting
   python3 -c 'import json,sys; print(json.dumps({"username": "ebook2audiobook", "content": sys.argv[1][:1900]}))' "$1" |
     curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' -d @- "$DISCORD_WEBHOOK_URL"
 }
@@ -42,7 +43,7 @@ while :; do
   [ "$ok" -ge 2 ] && break
   if [ "$(date +%s)" -ge "$deadline" ]; then
     notify "ebook2audiobook: gave up on **$label** after ${MAX_WAIT_H} h - the GPU never came free. Nothing was converted."
-    exit 1
+    exit 75
   fi
   sleep 60
 done

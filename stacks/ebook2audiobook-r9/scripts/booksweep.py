@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Give every Calibre EPUB an audiobook. One run converts at most one book (cron, under flock).
+
+    booksweep.py              one run
+    booksweep.py --dry-run    print each book's decision; writes and posts nothing
+    booksweep.py --summary    post the day's finished, held and failed books
+    booksweep.py --approve ID clear a hold and trust that file
+    booksweep.py --retry ID   forget a book's failures
+
+Runs on mediahub-r9. Calibre is read through its content server, never metadata.db (the
+pool cannot mmap). Spec: docs/superpowers/specs/2026-12-20-ebook-library-and-auto-audiobooks-design.md
+"""
+import json
+import os
+import re
+import ssl
+import subprocess
+import sys
+import time
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from bookcheck import check_text, has_audiobook, norm_author, norm_title
+
+HERE = Path(__file__).resolve().parent
+CALIBRE = 'http://192.168.0.21:18091'
+LIBRARY = '/mnt/media/ebooks/calibre-library'
+AUDIOBOOKS = Path('/mnt/media/audiobooks/bookshelf')
+STAGING = Path('/srv/docker/ebook2audiobook/ebooks')
+STATE = Path.home() / 'booksweep/state.json'
+SETTLE_SECONDS = 600
+MAX_ATTEMPTS = 3
+
+
+@dataclass
+class Book:
+    id: int
+    title: str
+    author: str
+    epub: str | None
+    mtime: float
+
+
+def choose(books, abs_items, state, now):
+    """The next book to convert, and the books newly found unfit (with the reason)."""
+    held = []
+    done = {(norm_title(v['title']), norm_author(v['author'])) for v in state.values()
+            if v.get('status') == 'done' and 'title' in v}
+    for b in sorted(books, key=lambda b: b.id):
+        entry = state.get(str(b.id), {})
+        status = entry.get('status')
+        if status in ('held', 'failed', 'approved') and entry.get('file_mtime') != b.mtime:
+            entry, status = {}, None  # a new file gets a fresh look
+        if status in ('done', 'held', 'failed') or has_audiobook(b.title, b.author, abs_items):
+            continue
+        if (norm_title(b.title), norm_author(b.author)) in done or now - b.mtime < SETTLE_SECONDS:
+            continue
+        if not b.epub:
+            held.append((b, 'no EPUB'))
+            continue
+        reason = None if status == 'approved' else check_text(b.epub, b.title, b.author, None)
+        if reason:
+            held.append((b, reason))
+            continue
+        return b, held
+    return None, held
+
+
+def load_env():
+    env = {}
+    for line in (HERE.parent / 'ebook2audiobook.env').read_text().splitlines():
+        if '=' in line and not line.lstrip().startswith('#'):
+            k, v = line.split('=', 1)
+            env[k.strip()] = v.strip().strip('"\'')
+    return env
+
+
+def get_json(url, headers=None, cafile=None):
+    ctx = ssl.create_default_context(cafile=cafile) if url.startswith('https') else None
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=60, context=ctx) as r:
+        return json.load(r)
+
+
+def calibre_books():
+    ids = get_json(f'{CALIBRE}/ajax/search?num=10000')['book_ids']
+    books = []
+    for i in range(0, len(ids), 100):
+        chunk = get_json(f'{CALIBRE}/ajax/books?ids=' + ','.join(map(str, ids[i:i + 100])))
+        for book_id, m in chunk.items():
+            if not m:
+                continue
+            epub = (m.get('format_metadata') or {}).get('epub', {}).get('path')
+            epub = epub and LIBRARY + epub.removeprefix('/library')
+            if epub and not os.path.isfile(epub):
+                epub = None
+            mtime = os.path.getmtime(epub) if epub else 0.0
+            books.append(Book(int(book_id), m['title'], (m.get('authors') or ['Unknown'])[0], epub, mtime))
+    return books
+
+
+def abs_audiobooks(env):
+    data = get_json(f"{env['ABS_URL']}/api/libraries/{env['ABS_LIBRARY_ID']}/items?limit=0",
+                    {'Authorization': f"Bearer {env['ABS_API_KEY']}"}, env.get('ABS_CACERT'))
+    items = [(r['media']['metadata'].get('title') or '', r['media']['metadata'].get('authorName') or '')
+             for r in data['results']]
+    if not items:
+        raise RuntimeError('Audiobookshelf listed no books; refusing to treat everything as missing')
+    return items
+
+
+def load_state():
+    return json.loads(STATE.read_text()) if STATE.exists() else {}
+
+
+def save_state(state):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix('.tmp')
+    tmp.write_text(json.dumps(state, indent=1))
+    os.replace(tmp, STATE)
+
+
+def post(env, text):
+    req = urllib.request.Request(env['BOOKS_WEBHOOK'], data=json.dumps({'content': text[:1900]}).encode(),
+                                 headers={'Content-Type': 'application/json', 'User-Agent': 'booksweep'})
+    urllib.request.urlopen(req, timeout=30).close()
+
+
+def entry_for(book, **extra):
+    return {'title': book.title, 'author': book.author, 'file_mtime': book.mtime, **extra}
+
+
+def safe(name):
+    return re.sub(r'[/\\:*?"<>|]', '_', name).strip(' .') or 'Unknown'
+
+
+def convert(book):
+    """Exit status of the converter: 0 copied, 75 gave up waiting for the GPU, else failed."""
+    name = f'sweep-{book.id}.epub'
+    subprocess.run(['python3', '-I', str(HERE / 'prep_epub.py'), book.epub, str(STAGING / name)], check=True)
+    dest = AUDIOBOOKS / safe(book.author) / safe(book.title.split(':')[0])
+    return subprocess.run([str(HERE / 'run_when_gpu_free.sh'), f'sweep-{book.id}', f'/app/ebooks/{name}', str(dest)],
+                          env={**os.environ, 'QUIET': '1', 'MAX_WAIT_H': '6'}).returncode
+
+
+def summary(env, state):
+    new = [v for v in state.values() if v.get('status') in ('done', 'held', 'failed') and not v.get('reported')]
+    if not new:
+        return
+    parts = []
+    for status, head in (('done', 'Ready in Audiobookshelf'), ('held', 'Held'), ('failed', 'Failed')):
+        rows = [f"- {v['title'][:60]}" + (f" ({v['reason']})" if v.get('reason') else '')
+                for v in new if v['status'] == status]
+        if rows:
+            parts.append(f'**{head}: {len(rows)}**\n' + '\n'.join(rows))
+    chunk = ''
+    for line in '\n'.join(parts).splitlines():
+        if len(chunk) + len(line) > 1800:
+            post(env, chunk)
+            chunk = ''
+        chunk += line + '\n'
+    post(env, chunk)
+    for v in new:
+        v['reported'] = True
+    save_state(state)
+
+
+def main(argv):
+    env, state = load_env(), load_state()
+    if argv[:1] in (['--approve'], ['--retry']):
+        entry = state[argv[1]]
+        entry.update(status='approved' if argv[0] == '--approve' else 'retry', attempts=0, reason='')
+        return save_state(state)
+    if argv == ['--summary']:
+        return summary(env, state)
+    dry = argv == ['--dry-run']
+    books, items, now = calibre_books(), abs_audiobooks(env), time.time()
+    if dry:
+        for b in sorted(books, key=lambda b: b.id):
+            chosen, held = choose([b], items, state, now)
+            print(b.id, 'convert' if chosen else f'held: {held[0][1]}' if held else 'skip', '|', b.title[:70])
+        return
+    book, held = choose(books, items, state, now)
+    for b, reason in held:
+        state[str(b.id)] = entry_for(b, status='held', reason=reason)
+    save_state(state)
+    if held:
+        post(env, '**Held, not converted:**\n' + '\n'.join(f'- #{b.id} {b.title[:60]}: {r}' for b, r in held))
+        for b, _ in held:
+            state[str(b.id)]['reported'] = True
+        save_state(state)
+    if not book:
+        return
+    print(datetime.now().isoformat(timespec='seconds'), 'converting', book.id, book.title, flush=True)
+    try:
+        rc = convert(book)
+    except Exception as e:
+        print(e, flush=True)
+        rc = 1
+    state = load_state()  # --approve/--retry may have run meanwhile
+    previous = state.get(str(book.id), {})
+    if rc == 0:
+        state[str(book.id)] = entry_for(book, status='done', finished_at=time.time())
+    elif rc != 75:
+        attempts = previous.get('attempts', 0) + 1
+        status = 'failed' if attempts >= MAX_ATTEMPTS else 'approved' if previous.get('status') == 'approved' else 'retry'
+        state[str(book.id)] = entry_for(book, status=status, attempts=attempts, reason='conversion failed')
+        if status == 'failed':
+            post(env, f'**Gave up** on #{book.id} {book.title[:80]} after {attempts} tries. Log: r9 ~/logs/booksweep.log')
+            state[str(book.id)]['reported'] = True
+    save_state(state)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])
