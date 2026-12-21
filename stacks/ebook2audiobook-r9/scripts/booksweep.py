@@ -198,6 +198,9 @@ def main(argv):
             if not book:
                 return print(f'no Calibre book {argv[1]}')
             entry.update(entry_for(book, status=''))
+        book = next((b for b in calibre_books() if str(b.id) == argv[1]), None)
+        if book:  # trust the file as it is now, not as it was when it was held
+            entry.update(entry_for(book))
         entry.update(status='approved' if argv[0] == '--approve' else 'retry', attempts=0, reason='')
         return save_state(state)
     if argv == ['--summary']:

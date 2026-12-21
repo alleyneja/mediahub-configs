@@ -112,6 +112,13 @@ class Run(unittest.TestCase):
         self.assertEqual(booksweep.load_state()['1']['status'], 'approved')
         self.assertEqual(booksweep.choose([BOOK], [], booksweep.load_state(), BOOK.mtime + 10_000)[0], BOOK)
 
+    def test_approve_after_the_file_changed_since_it_was_held(self):
+        booksweep.save_state({'1': {'status': 'held', 'file_mtime': BOOK.mtime - 500, 'title': 'x', 'author': 'y'}})
+        booksweep.main(['--approve', '1'])
+        state = booksweep.load_state()
+        with mock.patch.object(booksweep, 'check_text', return_value='its title page does not show this title'):
+            self.assertEqual(booksweep.choose([BOOK], [], state, BOOK.mtime + 10_000)[0], BOOK)
+
 
 if __name__ == '__main__':
     unittest.main()
