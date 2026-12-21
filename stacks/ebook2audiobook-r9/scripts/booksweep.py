@@ -192,7 +192,12 @@ def summary(env, state):
 def main(argv):
     env, state = load_env(), load_state()
     if argv[:1] in (['--approve'], ['--retry']):
-        entry = state[argv[1]]
+        entry = state.setdefault(argv[1], {})
+        if not entry:  # not held yet (the sweep records holds one run at a time): take it from Calibre
+            book = next((b for b in calibre_books() if str(b.id) == argv[1]), None)
+            if not book:
+                return print(f'no Calibre book {argv[1]}')
+            entry.update(entry_for(book, status=''))
         entry.update(status='approved' if argv[0] == '--approve' else 'retry', attempts=0, reason='')
         return save_state(state)
     if argv == ['--summary']:

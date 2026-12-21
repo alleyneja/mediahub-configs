@@ -107,6 +107,11 @@ class Run(unittest.TestCase):
         entry = booksweep.load_state()['1']
         self.assertEqual((entry['status'], entry['attempts'], entry.get('reported')), ('failed', 3, None))
 
+    def test_approve_works_before_the_sweep_has_held_the_book(self):
+        booksweep.main(['--approve', '1'])
+        self.assertEqual(booksweep.load_state()['1']['status'], 'approved')
+        self.assertEqual(booksweep.choose([BOOK], [], booksweep.load_state(), BOOK.mtime + 10_000)[0], BOOK)
+
 
 if __name__ == '__main__':
     unittest.main()
