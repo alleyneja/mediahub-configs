@@ -2,6 +2,9 @@ services:
   kavita:
     image: jvmilazz0/kavita:latest
     container_name: kavita
+    labels:
+      # :latest/moving tag: WUD only reports updates with digest watching on
+      - wud.watch.digest=true
     user: "1000:1000"
     environment:
       TZ: America/Chicago

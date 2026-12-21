@@ -5,6 +5,8 @@ services:
     labels:
       # Manual WUD update button (stacks/wud/docker-compose.yml)
       - wud.trigger.include=dockercompose.adguardhome
+      # :latest/moving tag: WUD only reports updates with digest watching on
+      - wud.watch.digest=true
     restart: unless-stopped
     network_mode: host
     volumes:

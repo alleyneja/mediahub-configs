@@ -3,6 +3,9 @@ services:
   gluetun:
     image: qmcgaw/gluetun:latest
     container_name: gluetun
+    labels:
+      # :latest/moving tag: WUD only reports updates with digest watching on
+      - wud.watch.digest=true
     cap_add:
       - NET_ADMIN           # Required: Gluetun needs to create/manage the TUN interface
     devices:
