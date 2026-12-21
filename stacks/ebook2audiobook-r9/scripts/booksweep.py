@@ -29,6 +29,7 @@ from bookcheck import check_text, has_audiobook, norm_author, norm_title
 
 HERE = Path(__file__).resolve().parent
 LIBRARY = '/mnt/media/ebooks/calibre-library'
+VOICE_NAME = 'Eric'  # folder suffix; keep in step with KOKORO_VOICE_ENG in docker-compose.yml (George before 2026-12-21)
 AUDIOBOOKS = Path('/mnt/media/audiobooks/bookshelf')
 STAGING = Path('/srv/docker/ebook2audiobook/ebooks')
 STATE = Path.home() / 'booksweep/state.json'
@@ -161,7 +162,7 @@ def convert(book):
     """Exit status of the converter: 0 copied, 75 gave up waiting for the GPU, else failed."""
     name = f'sweep-{book.id}.epub'
     subprocess.run(['python3', '-I', str(HERE / 'prep_epub.py'), book.epub, str(STAGING / name)], check=True)
-    dest = AUDIOBOOKS / safe(book.author) / (safe(book.title.split(':')[0]) + ' (George)')
+    dest = AUDIOBOOKS / safe(book.author) / (safe(book.title.split(':')[0]) + ' (%s)' % VOICE_NAME)
     return subprocess.run([str(HERE / 'run_when_gpu_free.sh'), f'sweep-{book.id}', f'/app/ebooks/{name}', str(dest)],
                           env={**os.environ, 'QUIET': '1', 'MAX_WAIT_H': '6'}).returncode
 

@@ -5,7 +5,7 @@
 audiobook (first one: Marty Klein, *Sexual Intelligence*, Dec 2026).
 
 - **Web UI:** `http://100.121.244.45:7860` (r9's Tailscale address only, because Gradio has no login).
-  Upload an epub, press Convert, then download the m4b. Defaults: Kokoro, CUDA, voice George.
+  Upload an epub, press Convert, then download the m4b. Defaults: Kokoro, CUDA, voice Eric.
 - **Headless:** `docker compose run --rm -T ebook2audiobook --headless --ebook /app/ebooks/<file> --language eng`.
 - **Queued until the GPU is free, then into Audiobookshelf + #media-alerts:**
   `systemd-run --user --unit e2a-<label> --collect scripts/run_when_gpu_free.sh <label> /app/ebooks/<file> "/mnt/media/audiobooks/bookshelf/<Author>/<Title>"`
@@ -41,7 +41,7 @@ real signal.
 Kokoro on CPU (`--device CPU`) is a usable fallback: 4.4× real time, using about 10 of 24 threads.
 Image: 24 GB on disk. e2a uses no VRAM while idle.
 
-Voice: Jay picked `bm_george` (British male) from a 28-voice sample reel. Make a new reel with
+Voice: since 2026-12-21 `am_eric` (American male), picked from a 28-voice sample reel (it was `bm_george`, British male, before; books converted by then keep George's voice). Make a new reel with
 `scripts/kokoro_voice_samples.py`. To change the voice, edit `KOKORO_VOICE_ENG` / `KOKORO_LANG_ENG` in
 the compose file (British `b*` voices use `en-gb`, American `a*` voices use `en-us`) and run `up -d`.
 
@@ -51,7 +51,7 @@ the compose file (British `b*` voices use `en-gb`, American `a*` voices use `en-
   to CPU and XTTS, and Kokoro's English voice is hardcoded to `af_heart`. start.sh edits those lines on
   every start and **refuses to start if an edit doesn't apply**, so an upstream change can't silently
   bring back CPU/XTTS. Upstream's voice dropdown is for cloning: with Kokoro, choosing a file there
-  runs voice conversion on top of George. Leave it empty.
+  runs voice conversion on top of the default voice. Leave it empty.
 - **Image tag `cu132`** matches the driver's CUDA 13.2. The 5070 Ti is Blackwell (sm_120). Never use a
   tag older than the driver's CUDA version.
 - **prep_epub.py removes dropped pages from the manifest, not only the spine.** e2a reads every manifest
@@ -77,7 +77,7 @@ missing book per run. `--dry-run` shows what it would do. A daily `--summary` po
   (title page, author, English, length). If the file is fine, `booksweep.py --approve <calibre id>`.
 - **Failed** after three tries: see `~/logs/booksweep.log`, then `--retry <calibre id>`.
 - State is in `~/booksweep/state.json` on r9. Replacing a book's file clears a hold or failure.
-- George's copies go to `<Author>/<Title> (George)`. **Keep the suffix**: without it they share a
+- Our copies go to `<Author>/<Title> (Eric)` (`(George)` before 2026-12-21; both count as "has an audiobook"). **Keep the suffix**: without it they share a
   folder with a human narration and Audiobookshelf merges the two.
 - It reads a **copy** of `metadata.db`. Do not point it at the live file (no mmap on the pool), and do
   not switch to the content server, which may not see books uploaded through the Calibre web page.

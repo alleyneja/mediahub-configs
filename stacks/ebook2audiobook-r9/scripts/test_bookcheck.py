@@ -47,6 +47,7 @@ class Matching(unittest.TestCase):
 
     def test_has_audiobook(self):
         self.assertTrue(has_audiobook('Mastery', 'Robert Greene', [('Mastery (George)', 'Robert Greene')]))
+        self.assertTrue(has_audiobook('Mastery', 'Robert Greene', [('Mastery (Eric)', 'Robert Greene')]))
         self.assertTrue(has_audiobook('Dare to Lead: Brave Work', 'Brené Brown', [('Dare to Lead', 'Brene Brown')]))
         self.assertFalse(has_audiobook('Emma', 'Jane Austen', [('Emma', 'Alexander McCall Smith')]))
 

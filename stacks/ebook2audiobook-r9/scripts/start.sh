@@ -5,13 +5,13 @@
 #   - device defaults to CPU (lib/conf.py) even with a GPU present: ~5-30x slower runs
 #   - engine defaults to XTTS (lib/conf_models.py); the Dec 2026 bake-off picked Kokoro
 #     (docs/ebook2audiobook.md: faster, ~4x fewer word errors, no hallucinated phrases)
-#   - Kokoro's English voice is hardcoded to af_heart / en-us; Jay chose bm_george, a
-#     British voice, which wants the en-gb phonemizer
+#   - Kokoro's English voice is hardcoded to af_heart / en-us; Jay and Maria chose am_eric (was bm_george, a
+#     British voice, which wanted en-gb); American voices use en-us
 # Edits are re-applied on every start (the container layer is disposable) and FAIL LOUDLY
 # if upstream code moved: a silent miss would quietly bring back CPU/XTTS defaults.
 set -euo pipefail
-VOICE=${KOKORO_VOICE_ENG:-bm_george}
-LANG_CODE=${KOKORO_LANG_ENG:-en-gb}
+VOICE=${KOKORO_VOICE_ENG:-am_eric}
+LANG_CODE=${KOKORO_LANG_ENG:-en-us}
 
 patch() {  # file, sed expression, grep pattern proving the result
   sed -i "$2" "$1"

@@ -3,7 +3,7 @@
 # Web UI (Gradio) for Jay to run conversions himself; headless runs via
 # `docker compose run --rm ebook2audiobook --headless ...`.
 #
-# Engine: Kokoro-82M (via e2a's audio.cpp backend), voice bm_george. Chosen 2026-12-03
+# Engine: Kokoro-82M (via e2a's audio.cpp backend), voice am_eric (bm_george until 2026-12-21). Chosen 2026-12-03
 # over XTTSv2 after a measured bake-off; numbers and reasons in docs/ebook2audiobook.md.
 #
 # Image tag cu132 = CUDA 13.2, the version r9's 595.x driver reports. The RTX 5070 Ti
@@ -28,8 +28,8 @@ services:
     # `ebook2audiobook.command --script_mode full_docker`. See the script for why.
     entrypoint: ["bash", "/scripts/start.sh"]
     environment:
-      KOKORO_VOICE_ENG: bm_george   # Jay's pick from the 28-voice reel, 2026-12-03
-      KOKORO_LANG_ENG: en-gb        # British voice -> British phonemizer
+      KOKORO_VOICE_ENG: am_eric   # Jay and Maria's pick from the 28-voice reel, 2026-12-21 (was bm_george)
+      KOKORO_LANG_ENG: en-us      # American voice -> American phonemizer (British b* voices use en-gb)
     tty: true
     stdin_open: true
     ports:

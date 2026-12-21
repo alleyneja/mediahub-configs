@@ -25,7 +25,7 @@ ALIASES = {'nineteeneightyfour': '1984'}
 
 def _title_parts(title):
     """(main title, main title plus subtitle), both normalised."""
-    title = re.sub(r'\s*\((george|unabridged)\)', '', title, flags=re.I).strip()
+    title = re.sub(r'\s*\((george|eric|unabridged)\)', '', title, flags=re.I).strip()
     title = re.sub(r'^(the|a|an)\s+', '', title, flags=re.I)
     main, full = _plain(re.split(r'[:;(_]', title)[0]), _plain(title)
     return ALIASES.get(main, main), ALIASES.get(full, full)

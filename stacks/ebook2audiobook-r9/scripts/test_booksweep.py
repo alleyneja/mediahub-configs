@@ -88,11 +88,11 @@ class Run(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def test_george_gets_his_own_folder(self):
+    def test_our_voice_gets_its_own_folder(self):
         with mock.patch.object(booksweep.subprocess, 'run') as run:
             run.return_value.returncode = 0
             booksweep.convert(BOOK)
-        self.assertTrue(run.call_args.args[0][-1].endswith('/Frank Herbert/Dune (George)'))
+        self.assertTrue(run.call_args.args[0][-1].endswith('/Frank Herbert/Dune (Eric)'))
 
     def test_waits_while_another_conversion_runs(self):
         with mock.patch.object(booksweep, 'busy', lambda: True), mock.patch.object(booksweep, 'convert') as convert:
