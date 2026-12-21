@@ -65,6 +65,10 @@ services:
       - --enable-local-write
     environment:
       - TZ=America/Chicago
+      # This image has no /etc/ssl/certs, so every HTTPS lookup in "Fetch
+      # Metadata" failed with CERTIFICATE_VERIFY_FAILED ("Search error!!").
+      # Calibre ships its own Mozilla bundle; point OpenSSL at it.
+      - SSL_CERT_FILE=/opt/calibre/resources/mozilla-ca-certs.pem
     volumes:
       # ext4 branch, not the mergerfs pool — see docs/calibre-library-on-ext4.md
       - /mnt/internal/ebooks/calibre-library:/library
