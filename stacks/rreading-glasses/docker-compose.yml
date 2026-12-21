@@ -56,6 +56,8 @@ services:
     labels:
       # Manual WUD update button (stacks/wud/docker-compose.yml)
       - wud.trigger.include=dockercompose.calibrecontentserver
+      # :latest tag, so WUD only reports updates when digest watching is on
+      - wud.watch.digest=true
     user: "1000:1000"
     command:
       - calibre-server

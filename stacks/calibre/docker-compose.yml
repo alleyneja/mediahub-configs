@@ -5,6 +5,8 @@ services:
     labels:
       # Manual WUD update button (stacks/wud/docker-compose.yml)
       - wud.trigger.include=dockercompose.calibrewebautomated
+      # :latest tag, so WUD only reports updates when digest watching is on
+      - wud.watch.digest=true
     dns:
       - ${SERVER_IP}
     environment:
