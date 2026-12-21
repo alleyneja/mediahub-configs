@@ -8,6 +8,9 @@ services:
   frigate:
     image: ghcr.io/blakeblackshear/frigate:stable-tensorrt
     container_name: frigate
+    labels:
+      # moving tag: WUD only reports updates with digest watching on (applies on next recreate)
+      - wud.watch.digest=true
     runtime: nvidia
     shm_size: "256mb"
     environment:

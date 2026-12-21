@@ -6,6 +6,9 @@ services:
   homeassistant:
     image: ghcr.io/home-assistant/home-assistant:stable
     container_name: homeassistant
+    labels:
+      # moving tag: WUD only reports updates with digest watching on (applies on next recreate)
+      - wud.watch.digest=true
     environment:
       TZ: America/Chicago
     volumes:
