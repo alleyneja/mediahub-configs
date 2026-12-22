@@ -125,3 +125,10 @@ Archived (not in use, kept for reference): `scripts/archive/verify-nvfbc.sh` (ol
 
 - 2026-11-16: subtitle gate moved from Tue/Thu/Sat 04:45 report-only to `subtitle-enforce.py` every 15 minutes (auto-replace for movies, Jay's go; crontab before: `~/subtitle-sweep/crontab.before-enforce`).
 - 2026-12-03: added Kuma monitor 52 `ebook2audiobook (r9 web UI)` (`http://100.121.244.45:7860/`, copied from #46 Loki: 60 s, 2 retries, Discord). No DB backup: a single INSERT copied from an existing row, with Kuma stopped. Also a Homepage tile (Media group). The conversion queue `run_when_gpu_free.sh` reports to #media-alerts itself.
+
+## Dec 22 2026: three alerts traced after the 04:35 reboot (after the Dec 21 image updates)
+
+- **Glances 502:** Glances 5.0 listens on 127.0.0.1 unless told otherwise. Fixed with `--bind 0.0.0.0` in `GLANCES_OPT` (stacks/uptime-kuma).
+- **SABnzbd 403 via Caddy:** SAB 5.2 refuses requests carrying `X-Forwarded-For` unless `verify_xff_header = 1` and the proxy is in `xff_trusted_hosts`. `sabnzbd.ini` is not in git; the live values are `verify_xff_header = 1`, `xff_trusted_hosts = ::ffff:172.18.0.200,` (Caddy's fixed IP) and, because SAB then judges the real client address, `local_ranges = 192.168.0.0/16, 100.64.0.0/10, 172.18.0.0/16,`. These must be re-applied if the config is ever rebuilt (set_config over the API ignores them; edit the ini with SAB stopped). Backup of the old ini: `~/sabnzbd.ini.bak-xff`. Note the Kuma "SABnzbd" monitor URL contains the API key in plaintext.
+- **CWA "unhealthy" while serving:** the image's probe followed `/` -> `http://calibre-web.lan/login` -> https and failed on Caddy's CA (curl exit 60). Compose now overrides the healthcheck to `/health`.
+- **Off-site backup / AdGuard x51 sync red since ~Dec 19:** x51 (192.168.0.20) is off the network (no ping, Tailscale offline). The restic upload still succeeds nightly; only the x51 part of `rebuild-collect.py` fails, and the Dec 18 `x51.tar` is kept in `~/rebuild-staging/`. Needs someone to look at x51 in person.

@@ -118,7 +118,10 @@ services:
       - /run/udev:/run/udev:ro
       - /srv/docker/visibility/glances:/etc/glances:ro
     environment:
-      - GLANCES_OPT=-w --enable-plugin sensors
+      # Glances 5.0 (Dec 21 image) listens on 127.0.0.1 only unless told otherwise, so Caddy got
+      # "connection refused" and glances.lan was 502 from the Dec 22 reboot on. Container-network only
+      # (no unauthenticated REST API beyond mediahub_internal + the existing 61208 publish).
+      - GLANCES_OPT=-w --bind 0.0.0.0 --enable-plugin sensors
     ports:
       - "61208:61208"
     networks:

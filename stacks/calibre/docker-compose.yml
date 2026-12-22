@@ -9,6 +9,15 @@ services:
       - wud.watch.digest=true
     dns:
       - ${SERVER_IP}
+    # The image's own probe (curl -L http://localhost:8083/) broke on the Dec 21 image: "/" now 302s to
+    # http://calibre-web.lan/login, Caddy 308s that to https, and curl can't verify Caddy's internal CA
+    # (exit 60) -- so Docker said "unhealthy" while the site worked. /health answers 200 directly, no redirects.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 3 -o /dev/null http://localhost:8083/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
     environment:
       PUID: 1000
       PGID: 1000
