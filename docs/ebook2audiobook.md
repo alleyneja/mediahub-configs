@@ -110,3 +110,10 @@ sentence becomes `Section N: first words...`; leading tiny chapters become "Open
 - **Limits:** it cannot invent structure. Beloved's epub has no chapter files, so it stays 5 big chapters;
   fixing that needs `prep_epub.py` to split on headings inside the text. Epubs with garbled OCR (How to
   Win Friends) get tidier but not good titles.
+
+## Splitting omnibus/trilogy epubs: scripts/epub_split.py
+
+- **Why:** a bundle (e.g. Fifty Shades trilogy, Sleeping Beauty trilogy) fails booksweep's single-title check and would become a 25-50 hour audiobook. Each book is better as its own Calibre entry.
+- **How:** `python3 -I scripts/epub_split.py <unzipped epub dir> <opf path inside it> <out.epub> "<title>" "<author>" <first spine index> <last spine index> [--skip i,j]`. It copies the chosen spine items unchanged and rebuilds only the OPF and TOC, drops unreferenced images and skips in-book contents pages you name. Find the boundaries by listing the spine (title/copyright pages mark each book's start).
+- **Then:** `calibredb add -d -t ... -a ... -s <series> -S <n> -l eng` for each part, `calibredb remove` the bundle, and keep the original epub somewhere (Dec 2026: `~/ebook-split-backup/`). Check the word counts add up to the bundle's and each part ends where the story ends.
+- **Limits:** needs clean per-book boundaries. Covers must be added by hand if the bundle only has one.
