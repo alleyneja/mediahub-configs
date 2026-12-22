@@ -81,3 +81,32 @@ missing book per run. `--dry-run` shows what it would do. A daily `--summary` po
   folder with a human narration and Audiobookshelf merges the two.
 - It reads a **copy** of `metadata.db`. Do not point it at the live file (no mmap on the pool), and do
   not switch to the content server, which may not see books uploaded through the Calibre web page.
+
+## Chapter markers: `scripts/audiobook_chapterfix.py` (production, added 2026-12-21)
+
+ebook2audiobook makes one chapter per file inside the epub and titles it from that file's first line
+of text. Many ebooks keep a tiny "heading" file in front of each chapter, so a finished `.m4b` had 20-40
+chapters for a book with half that, a 2-second "Chapter 1 - The Boy Who Lived" marker ahead of the real
+chapter, and titles like `T HE F OUR A GREEMENTS; [break]Wisdom Book...`. The audio was always fine.
+The chapter times are right by construction (they come from our own audio, not from an Audible listing),
+so nothing "drifts" when a book is longer or shorter than a human narration. Only the list was untidy.
+The voice model is not involved.
+
+`audiobook_chapterfix.py` rewrites only the chapter list (`ffmpeg -c copy`; audio md5 and duration must
+match before the file is swapped in), then updates Audiobookshelf through its API. Rules: chapters under 15 s merge
+into the one after them; titles are cut at `;` / `[break]` and tidied; a heading that is really a
+sentence becomes `Section N: first words...`; leading tiny chapters become "Opening".
+
+- **Cron (production):** `*/30 * * * * flock -n /tmp/chapterfix.lock python3 -I ~/mediahub-configs/scripts/audiobook_chapterfix.py --apply >> ~/logs/audiobook-chapterfix.log 2>&1`
+  It also fixes new books: r9's conversion copies the file and asks ABS to scan, and this follows up
+  within 30 minutes.
+- **Only touches files with a chapter title containing `[break]`** (what ebook2audiobook leaves).
+  Human-read files never have it, and a fixed file has none left, so reruns are no-ops. Do not widen
+  that test to "any book with tiny chapters".
+- **Undo:** the old chapter list of every fixed book is in `~/audiobook-chapter-fix/`; restore with
+  `audiobook_chapterfix.py --restore '<Author>/<Title>/<file>.m4b'`. Dry run = no `--apply`.
+- **ABS keeps the chapter list it first stored** and ignores changed chapters inside the file (a library
+  scan says "up to date"). That is why the script posts the new chapters to `/api/items/<id>/chapters`.
+- **Limits:** it cannot invent structure. Beloved's epub has no chapter files, so it stays 5 big chapters;
+  fixing that needs `prep_epub.py` to split on headings inside the text. Epubs with garbled OCR (How to
+  Win Friends) get tidier but not good titles.
