@@ -3,7 +3,7 @@
 Self-hosted gym & body-weight tracker. Multi-user, passkey auth, per-user isolated data.
 
 - **URL:** https://gym.lan (tailnet + Caddy internal CA — see docs/opengym-gym-lan-passkeys.md)
-- **Source:** pinned checkout at `/srv/docker/opengym/src` @ `c42ba6b`
+- **Image:** upstream registry images `ghcr.io/duartesantos8/opengym-{api,web}:latest` (v1.4.7 on Dec 24 2026); WUD tracks them
 - **Data:** `/srv/docker/opengym/data` — **back this up**, it holds every passkey
 
 ## No SSO — and it doesn't need it
@@ -19,30 +19,34 @@ Real SSO would mean forking the 554-line backend to swap the WebAuthn routes for
 OIDC code flow. Note the AGPL-3.0: a modified version served to others obligates
 publishing the source.
 
-## Provenance — read before updating
+## Provenance (changed Dec 24 2026, issue #109)
 
-Upstream `github.com/DuarteSantos8/openGym` is **deleted (404)**. This runs a re-upload,
-`github.com/arvids-unavailable/openGym`, whose commits are titled "asd". Its prebuilt
-images `ghcr.io/duartesantos8/opengym-{api,web}` are **not anonymously pullable (403)**,
-so `docker compose pull` cannot work — we build from source at a pinned commit.
+Until Dec 24 2026 this was built from a pinned checkout (`c42ba6b`) of a re-upload,
+because upstream `github.com/DuarteSantos8/openGym` looked deleted and its images could not
+be pulled anonymously. Upstream is live again (AGPL-3.0) and the images pull without
+login, so the stack now runs them directly and WUD tracks them like every other stack.
+The old build-from-source compose is in git history (and `~/opengym-compose.old-2026-12-24.yml`).
 
-**The repo ships live secrets in a committed `data/` directory**, and the code only
-generates new ones if those files are absent. Cloning and running as-shipped gives you a
-session-signing key that is public on GitHub — a forged `gymsid` cookie authenticates as
-the committed user with no passkey. Verified: forged cookie returned HTTP 200 against an
-as-shipped instance; no-cookie, tampered-signature, and unknown-uid controls all 401'd.
+The old checkout shipped a committed `data/` directory with a live session-signing
+secret. The upstream security doc says the key is now generated on first run
+(`data/secret`), and a fresh start did generate its own. Still worth a glance after any
+fresh install: `data/secret` should not be `1ba7c4c51338dda8`.
 
-`/srv/docker/opengym/src` has `data/` deleted. **Any re-clone must delete it again.**
-Verify after any source update:
+The upgrade was tested on a copy of the live data first (same 2 users, `db.json`
+unchanged, no errors), then switched live. A backup from before the switch is
+`~/opengym-data-backup-2026-12-24.tgz` (mode 600, contains the signing key).
 
-    sudo head -c 16 /srv/docker/opengym/data/secret   # must NOT be 1ba7c4c51338dda8
+The exercise media (6,554 stills and clips) is inside the web image now, so the old
+`media` init container and the `src/media` volume mounts are gone. `/srv/docker/opengym/src`
+is no longer used and can be deleted once the new setup has proven itself.
 
-## Two upstream defects worked around
+## Mobile app pairing
 
-1. `docker-compose.yml` builds `web` from `web/Dockerfile`, but `web/` holds only
-   `nginx.conf` — the real multi-stage Dockerfile is at the repo root. Ours points at
-   `Dockerfile`. As shipped, `docker compose up --build` fails outright.
-2. Committed `data/` secrets, above.
+The App Store app (*openGym: Workout Tracker*, by the project's developer) pairs with a
+server: Settings > Account > "Pair the mobile app" on the website (confirm with a
+passkey), then enter the server address and the 5-minute code in the app. The phone then
+holds a token (SESSION_DAYS, default 90). Needs the phone on the tailnet and trusting the
+Caddy root CA; not yet confirmed that the app accepts it.
 
 ## Served by Caddy at gym.lan
 
@@ -61,8 +65,8 @@ debugging, not as a front door. `gym.lan` resolves to `100.104.43.6` (Tailscale)
 tailnet is still the outer gate.
 
 **Read `docs/opengym-gym-lan-passkeys.md` before changing any of this.** Passkeys are the
-only sign-in, one account holds exactly one passkey forever, and `RP_ID` is now
-effectively permanent.
+only sign-in and `RP_ID` is effectively permanent. (The "one passkey forever" limit was
+true of the old build; upstream now allows several per account, see the doc's update note.)
 
 ## RP_ID is permanent; ORIGIN is not
 

@@ -3,6 +3,13 @@
 Decided 2026-08-23, moving openGym off `tailscale serve` and onto Caddy at `gym.lan`.
 Written down because every constraint below is either irreversible or fails silently.
 
+> **Update Dec 24 2026 (issue #109):** openGym now runs the current upstream release
+> (v1.4.7) instead of the old build, and the first two limits below changed. Upstream's
+> security doc says an account can hold up to 20 passkeys and a 12-character device code
+> adds one on a new device, which removes the "one passkey forever" risk if it works as
+> documented. That has NOT been exercised on our server yet; treat the text below as the
+> old behaviour until it is. The `RP_ID=gym.lan` and Caddy root CA points still apply.
+
 ## The decision
 
 openGym is served by Caddy with `tls internal`, like every other `.lan` host, so it sits
