@@ -109,6 +109,9 @@ services:
   bookshelf-audiobooks:
     image: ghcr.io/pennydreadful/bookshelf:softcover
     container_name: bookshelf-audiobooks
+    labels:
+      # Manual WUD update button (stacks/wud/docker-compose.yml)
+      - wud.trigger.include=dockercompose.bookshelfaudiobooks
     environment:
       METADATA_URL: "http://rreading-glasses:8788"
       TZ: "America/Chicago"

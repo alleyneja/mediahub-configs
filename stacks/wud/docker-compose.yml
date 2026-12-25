@@ -222,6 +222,12 @@ services:
       WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFEBOOKS_AUTO: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFEBOOKS_INCLUDEBYDEFAULT: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFEBOOKS_BACKUP: "true"
+      # bookshelf-audiobooks (2026-12-25, #113): had no button, stayed on v0.4.20.129 while ebooks moved to v0.4.21.182; the old build
+      # cannot log in to qBittorrent 5.x ("Failed to authenticate"). Same compose file and image as ebooks.
+      WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFAUDIOBOOKS_FILE: /home/jay/mediahub-configs/stacks/rreading-glasses/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFAUDIOBOOKS_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFAUDIOBOOKS_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFAUDIOBOOKS_BACKUP: "true"
       # caddy: restart drops every .lan site for a few seconds.
       WUD_TRIGGER_DOCKERCOMPOSE_CADDY_FILE: /home/jay/mediahub-configs/stacks/caddy/docker-compose.yml
       WUD_TRIGGER_DOCKERCOMPOSE_CADDY_AUTO: "false"
