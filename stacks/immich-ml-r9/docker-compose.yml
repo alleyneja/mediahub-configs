@@ -1,11 +1,13 @@
 # Immich machine learning on mediahub-r9 (docs/fleet-architecture.md, D10): faces, smart search and other ML run on r9's GPU.
 # The Immich server, its database and the photo library stay on production; the server is pointed at this container in
-# Immich's admin settings (Machine Learning). Version MUST match the server's (server is v3.1.0): bump both together.
+# Immich's admin settings (Machine Learning). Version MUST match the server's (server is v4.0.1 as of 2026-12-25): bump both together. WUD on r9 has a button for this container (#113): click it right after updating the server.
 # Reachable only on r9's Tailscale address (the API has no authentication).
 services:
   immich-machine-learning:
-    image: ghcr.io/immich-app/immich-machine-learning:v3.1.0-cuda
+    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1-cuda
     container_name: immich-machine-learning
+    labels:
+      - wud.trigger.include=dockercompose.immichml
     runtime: nvidia
     environment:
       - NVIDIA_VISIBLE_DEVICES=all

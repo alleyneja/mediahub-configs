@@ -1,6 +1,6 @@
 # WUD (update checker) for mediahub-r9 (issue #24). Its own instance because WUD's compose trigger only works on the
 # local Docker host. Same login as production's (git-ignored .env here). Nothing updates unless clicked.
-# Listed without a button on purpose: SubGen (subtitle jobs depend on it), immich-machine-learning (must match production Immich), Alloy (kept matched across the fleet), Pterodactyl game servers (managed by Pterodactyl).
+# Listed without a button on purpose: SubGen (subtitle jobs depend on it), Alloy (kept matched across the fleet), Pterodactyl game servers (managed by Pterodactyl).
 services:
   wud:
     image: getwud/wud:9.10.1
@@ -20,6 +20,12 @@ services:
       WUD_TRIGGER_DOCKERCOMPOSE_TAUTULLI_AUTO: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_TAUTULLI_INCLUDEBYDEFAULT: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_TAUTULLI_BACKUP: "true"
+      # immich-machine-learning (2026-12-25, #113): has a button, but it MUST be clicked right after the Immich server is updated on
+      # production: the two versions have to match (Dec 24 the server was v4.0.1 and this was v3.1.0 because it had no button).
+      WUD_TRIGGER_DOCKERCOMPOSE_IMMICHML_FILE: /home/jay/mediahub-configs/stacks/immich-ml-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_IMMICHML_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_IMMICHML_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_IMMICHML_BACKUP: "true"
       WUD_TRIGGER_DOCKERCOMPOSE_MIRU_FILE: /home/jay/mediahub-configs/stacks/miru-r9/docker-compose.yml
       WUD_TRIGGER_DOCKERCOMPOSE_MIRU_AUTO: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_MIRU_INCLUDEBYDEFAULT: "false"
@@ -50,6 +56,7 @@ services:
       - /home/jay/mediahub-configs/stacks/plex-r9:/home/jay/mediahub-configs/stacks/plex-r9
       - /home/jay/mediahub-configs/stacks/tautulli-r9:/home/jay/mediahub-configs/stacks/tautulli-r9
       - /home/jay/mediahub-configs/stacks/miru-r9:/home/jay/mediahub-configs/stacks/miru-r9
+      - /home/jay/mediahub-configs/stacks/immich-ml-r9:/home/jay/mediahub-configs/stacks/immich-ml-r9
       - /home/jay/mediahub-configs/stacks/stirling-pdf-r9:/home/jay/mediahub-configs/stacks/stirling-pdf-r9
       - /home/jay/mediahub-configs/stacks/loki-r9:/home/jay/mediahub-configs/stacks/loki-r9
       - /home/jay/mediahub-configs/stacks/ebook2audiobook-r9:/home/jay/mediahub-configs/stacks/ebook2audiobook-r9
