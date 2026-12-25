@@ -76,12 +76,18 @@ convert() {
   rm -f "$new"
   local before; before=$(stat -c %s:%Y "$f")
   local disp=(); for ((i = 1; i <= n; i++)); do disp+=(-disposition:a:$i 0); done
+  # The new track copies the language of the one it was made from; without it, the subtitle checker saw two untagged tracks
+  # and reported "no English audio" for every untagged file (270 Discord posts in 4 days, Dec 2026). Untagged stays untagged.
+  local lang langopt=(); lang=$(ffprobe -v error -select_streams "a:$src" -show_entries stream_tags=language -of csv=p=0 "$f" | head -n1)
+  [ -n "$lang" ] && [ "$lang" != und ] && langopt=(-metadata:s:a:0 "language=$lang")
   # shellcheck disable=SC2086
   if ! nice -n 19 ionice -c3 ffmpeg -v error -nostdin -y -i "$f" -map "$video" -map "0:a:$src" -map 0:a -map 0:s? -c copy \
-       -c:a:0 aac -b:a:0 192k -ac:a:0 2 -filter:a:0 "$filt" -metadata:s:a:0 title="$TITLE" \
-       -disposition:a:0 default "${disp[@]}" -f "$fmt" "$new"; then
-    rm -f "$new"; log "FAIL ffmpeg: $f"; return 1
+       -c:a:0 aac -b:a:0 192k -ac:a:0 2 -filter:a:0 "$filt" -metadata:s:a:0 title="$TITLE" "${langopt[@]}" \
+       -disposition:a:0 default "${disp[@]}" -f "$fmt" "$new" 2>"$new.err"; then
+    # keep ffmpeg's own words: this line used to say only "FAIL ffmpeg", so the same files failed again with no way to tell why
+    log "FAIL ffmpeg: $f :: $(tail -n 3 "$new.err" | tr '\n' ' ' | cut -c1-400)"; rm -f "$new" "$new.err"; return 1
   fi
+  rm -f "$new.err"
   if [ "$fmt" = matroska ] && ! reattach "$f" "$new"; then rm -f "$new"; log "FAIL attachments: $f"; return 1; fi
   local d1 d2 n1 n2
   # picture, sound and subtitle tracks only: for .mp4 ffmpeg writes the chapter list as an extra "data" track

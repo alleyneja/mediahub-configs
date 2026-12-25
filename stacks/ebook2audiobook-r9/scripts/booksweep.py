@@ -32,6 +32,7 @@ LIBRARY = '/mnt/media/ebooks/calibre-library'
 VOICE_NAME = 'Eric'  # folder suffix; keep in step with KOKORO_VOICE_ENG in docker-compose.yml (George before 2026-12-21)
 AUDIOBOOKS = Path('/mnt/media/audiobooks/bookshelf')
 STAGING = Path('/srv/docker/ebook2audiobook/ebooks')
+BENCH = Path('/srv/docker/ebook2audiobook/bench')  # bench.sh keeps run.log and summary.txt per label
 STATE = Path.home() / 'booksweep/state.json'
 SETTLE_SECONDS = 600
 MAX_ATTEMPTS = 3
@@ -167,6 +168,33 @@ def convert(book):
                           env={**os.environ, 'QUIET': '1', 'MAX_WAIT_H': '6'}).returncode
 
 
+def failure_reason(label, bench=None):
+    """Why a conversion failed, in words, from the converter's own files: bench/<label>/summary.txt and run.log.
+    Why: every failure used to be saved as just "conversion failed" and the Discord post pointed at a log that did not say. Dec 2026:
+    of 6 books that gave up, 2 had converted fine and only the copy into the library failed (permission denied), 3 hit an empty block,
+    and 1 had a document with no text, and each retry cost ten GPU minutes. Never raises; an unreadable log gives the generic text."""
+    base = Path(bench or BENCH) / label
+    try:
+        summary_txt = (base / 'summary.txt').read_text(errors='replace')
+    except OSError:
+        summary_txt = ''
+    try:
+        log = ''.join((base / 'run.log').read_text(errors='replace').splitlines(keepends=True)[-60:])
+    except OSError:
+        log = ''
+    if 'exit code: 0' in summary_txt and 'output: /' in summary_txt:
+        return 'the audiobook was made, but copying it into the library failed (often folder permissions); the file is still in the bench folder'
+    if 'has no sentences but is marked keep' in log:
+        return 'the book has an empty block (a blank or image-only section), so the converter could not combine the chapters'
+    if 'No valid text found' in log:
+        m = re.search(r'document #(\d+)', log)
+        return 'a document in the book has no readable text' + (f' (#{m.group(1)})' if m else '')
+    if 'CUDA out of memory' in log or 'OutOfMemory' in log:
+        return 'the GPU ran out of memory'
+    tail = [x.strip() for x in log.splitlines() if x.strip()][-1:] or ['no log found']
+    return 'conversion failed: ' + tail[0][:160]
+
+
 def summary(env, state):
     new = [v for v in state.values() if v.get('status') in ('done', 'held', 'failed') and not v.get('reported')]
     if not new:
@@ -236,11 +264,12 @@ def main(argv):
     elif rc != 75:
         attempts = previous.get('attempts', 0) + 1
         status = 'failed' if attempts >= MAX_ATTEMPTS else 'approved' if previous.get('status') == 'approved' else 'retry'
-        state[str(book.id)] = entry_for(book, status=status, attempts=attempts, reason='conversion failed')
+        reason = failure_reason(f'sweep-{book.id}')
+        state[str(book.id)] = entry_for(book, status=status, attempts=attempts, reason=reason)
         if status == 'failed':
             save_state(state)  # first: a Discord outage must not reset the attempt count
             try:
-                post(env, f'**Gave up** on #{book.id} {book.title[:80]} after {attempts} tries. Log: r9 ~/logs/booksweep.log')
+                post(env, f'**Gave up** on #{book.id} {book.title[:80]} after {attempts} tries: {reason}. Details on r9: /srv/docker/ebook2audiobook/bench/sweep-{book.id}/run.log')
                 state[str(book.id)]['reported'] = True
             except OSError as e:
                 print('could not post:', e, flush=True)  # the daily summary picks it up

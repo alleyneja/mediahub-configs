@@ -186,6 +186,18 @@ class T(unittest.TestCase):
         finally:
             enf.r.SKIP_FILE = old
 
+    def test_review_posts_are_not_repeated_within_a_week(self):
+        import tempfile
+        old_root = enf.ROOT; enf.ROOT = tempfile.mkdtemp()
+        try:
+            m = "**Subtitle check (TV), needs review:** Show S01E01: no English, non-commentary audio track to measure against. Not measured, not replaced."
+            self.assertFalse(enf.said_recently(m, now=1000.0))                       # first time: post it
+            self.assertTrue(enf.said_recently(m, now=1000.0 + 3 * 86400))            # same line three days later: skip
+            self.assertFalse(enf.said_recently(m.replace("S01E01", "S01E02"), now=1000.0 + 3 * 86400))   # another episode: post
+            self.assertFalse(enf.said_recently(m, now=1000.0 + 8 * 86400))           # a week on: post again
+        finally:
+            enf.ROOT = old_root
+
     def test_audio_guard(self):
         mk = lambda *streams: json.dumps({"streams": [{"tags": x} for x in streams]})
         self.assertTrue(enf.audio_ok(mk({"language": "eng", "title": "Opus 7.1"}))[0])
@@ -194,6 +206,10 @@ class T(unittest.TestCase):
         self.assertFalse(enf.audio_ok(mk({"language": "eng", "title": "Commentary by the director"}))[0])
         self.assertFalse(enf.audio_ok(mk({"language": "jpn"}))[0])
         self.assertFalse(enf.audio_ok(mk({}, {"language": "ita"}))[0])
+        self.assertTrue(enf.audio_ok(mk({"title": "Stereo AAC (compatible)"}, {}))[0])      # untagged original + the added untagged AAC
+        self.assertTrue(enf.audio_ok(mk({}, {"language": "und"}))[0])
+        self.assertFalse(enf.audio_ok(mk({"title": "Commentary"}, {"language": "jpn"}))[0])
+        self.assertFalse(enf.audio_ok(mk({"title": "Director commentary"}))[0])             # only a commentary: still nothing to measure
         self.assertFalse(enf.audio_ok("")[0])
         self.assertFalse(enf.audio_ok(json.dumps({"streams": []}))[0])
 

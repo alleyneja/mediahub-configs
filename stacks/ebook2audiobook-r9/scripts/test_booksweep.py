@@ -107,6 +107,28 @@ class Run(unittest.TestCase):
         entry = booksweep.load_state()['1']
         self.assertEqual((entry['status'], entry['attempts'], entry.get('reported')), ('failed', 3, None))
 
+    def test_failure_reasons_come_from_the_converter_logs(self):
+        bench = Path(tempfile.mkdtemp())
+        def case(label, summary, log):
+            (bench / label).mkdir()
+            (bench / label / 'summary.txt').write_text(summary)
+            (bench / label / 'run.log').write_text(log)
+            return booksweep.failure_reason(label, bench)
+        self.assertIn('copying it into the library failed', case('a', 'exit code: 0\noutput: /srv/x/a.m4b\n', 'fine\n'))
+        self.assertIn('empty block', case('b', 'exit code: 1\noutput: NONE\n', 'Block 0 (id x) has no sentences but is marked keep\n'))
+        self.assertIn('(#8)', case('c', 'exit code: 1\noutput: NONE\n', 'No valid text found!\nError extracting content from document #8; aborting\n'))
+        self.assertIn('last words', case('d', 'exit code: 1\noutput: NONE\n', 'x\nthe last words\n'))
+        self.assertEqual(booksweep.failure_reason('missing', bench), 'conversion failed: no log found')
+
+    def test_gave_up_names_the_reason(self):
+        booksweep.save_state({'1': {'status': 'retry', 'attempts': 2, 'file_mtime': BOOK.mtime}})
+        with mock.patch.object(booksweep, 'convert', return_value=1), \
+                mock.patch.object(booksweep, 'failure_reason', return_value='the book has an empty block'), \
+                mock.patch.object(booksweep, 'post') as post:
+            booksweep.main([])
+        self.assertEqual(booksweep.load_state()['1']['reason'], 'the book has an empty block')
+        self.assertIn('the book has an empty block', post.call_args[0][1])
+
     def test_approve_works_before_the_sweep_has_held_the_book(self):
         booksweep.main(['--approve', '1'])
         self.assertEqual(booksweep.load_state()['1']['status'], 'approved')

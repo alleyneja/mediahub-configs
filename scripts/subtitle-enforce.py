@@ -85,7 +85,13 @@ def audio_ok(probe_json):
         return False, "no audio stream found"
     if pick_audio_index(streams) is not None:
         return True, ""
-    if len(streams) == 1 and not (streams[0].get("tags") or {}).get("language") and "comment" not in str((streams[0].get("tags") or {}).get("title", "")).lower():
+    # Untagged audio is accepted when NO track names a language (older rips carry no tag). It used to require exactly one stream, but
+    # audio-batch adds a second (stereo AAC) track to every file, so an untagged single-track file became two untagged tracks and
+    # was reported "no English audio" (~270 Discord alerts in 4 days, Dec 2026). One tagged non-English track still rules it out.
+    def untagged(x):
+        t = {k.lower(): str(v) for k, v in (x.get("tags") or {}).items()}
+        return t.get("language", "").lower() in ("", "und") and "comment" not in t.get("title", "").lower()
+    if all(untagged(x) or "comment" in str((x.get("tags") or {}).get("title", "")).lower() for x in streams) and any(untagged(x) for x in streams):
         return True, ""
     return False, "no English, non-commentary audio track to measure against"
 
@@ -242,8 +248,36 @@ def say(msg, quiet):
         return
     if msg.startswith("**Subtitle unresolved") and not quiet:
         return queue_unresolved(msg)       # same title retried = same post again; collect and send one line per show a day
+    if not quiet and "needs review:" in msg and said_recently(msg):
+        return                             # the same "needs review" line for the same episode, already posted this week
     if not quiet:
         gate.discord(msg)
+
+
+REVIEW_SAID_DAYS = 7
+
+
+def said_recently(msg, now=None):
+    """True when this exact message was posted within REVIEW_SAID_DAYS; otherwise records it and returns False.
+    Why: an episode whose file changes (audio-batch rewrites it, Bazarr touches it) gets a new fingerprint, so the "handled" key no longer
+    matches and the same "needs review" line was posted again: 270 posts for 63 episodes in 4 days (Dec 2026). A separate small file, not
+    enforce-state.json, because that file is merged per lane and would drop keys it does not know. A lost race costs one repeat post."""
+    path, now = os.path.join(ROOT, "review-said.json"), now or time.time()
+    try:
+        seen = json.load(open(path))
+    except (OSError, ValueError):
+        seen = {}
+    key = hashlib.sha1(msg.encode()).hexdigest()[:16]
+    if key in seen and now - seen[key] < REVIEW_SAID_DAYS * 86400:
+        return True
+    seen = {k: t for k, t in seen.items() if now - t < 2 * REVIEW_SAID_DAYS * 86400}
+    seen[key] = now
+    try:
+        tmp = path + f".tmp{os.getpid()}"
+        json.dump(seen, open(tmp, "w")); os.replace(tmp, path)
+    except OSError:
+        pass
+    return False
 
 
 def _pending_path():
