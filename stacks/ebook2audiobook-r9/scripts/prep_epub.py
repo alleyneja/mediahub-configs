@@ -70,6 +70,33 @@ def verse(s):
     return re.sub(r'<div class="block">.*?</div>', join, s, flags=re.S)
 
 
+
+def unwrap_ncx(s, drop):
+    """Remove NCX entries for dropped documents that CONTAIN other entries (e.g. a "Part I" entry with its chapters
+    nested inside). The simple pattern in main() only removes entries with no children, so a dropped parent stayed
+    in the table of contents and e2a failed on it (Endurance, Dec 2026: "No valid text found ... document #8").
+    The entry's own wrapper is removed; its children stay."""
+    out, pos, stack = [], 0, []   # stack: True = this navPoint is being removed
+    for m in re.finditer(r'<navPoint\b[^>]*>|</navPoint>', s):
+        out.append(s[pos:m.start()])
+        pos = m.end()
+        if m.group(0).startswith('</'):
+            removing = stack.pop() if stack else False
+            if not removing:
+                out.append(m.group(0))
+            continue
+        head = re.match(r'(?:(?!<navPoint\b|</navPoint>).)*?<content\b[^>]*\bsrc="([^"#]+)', s[m.end():], flags=re.S)
+        removing = bool(head and head.group(1) in drop)
+        stack.append(removing)
+        if removing:
+            # skip this entry's own <navLabel> and <content>, keep whatever follows (its children)
+            tail = re.match(r'(?:(?!<navPoint\b|</navPoint>).)*?<content\b[^>]*/>', s[m.end():], flags=re.S)
+            pos = m.end() + tail.end() if tail else pos
+        else:
+            out.append(m.group(0))
+    out.append(s[pos:])
+    return ''.join(out)
+
 def main():
     args = sys.argv[1:]
     do_verse = '--verse' in args
@@ -132,6 +159,7 @@ def main():
                 s = data.decode('utf-8')
                 s = re.sub(r'<navPoint\b(?:(?!<navPoint\b).)*?<content src="([^"#]+)[^"]*"\s*/>\s*</navPoint>',
                            lambda m: '' if m.group(1) in drop else m.group(0), s, flags=re.S)
+                s = unwrap_ncx(s, {posixpath.relpath(d, posixpath.dirname(rel)) if posixpath.dirname(rel) else d for d in drop})
                 data = s.encode('utf-8')
             zo.writestr(it, data, compress_type=zipfile.ZIP_STORED if it.filename == 'mimetype' else zipfile.ZIP_DEFLATED)
     print(f'dropped {len(drop)} documents: {", ".join(sorted(drop))}')
