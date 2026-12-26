@@ -20,6 +20,11 @@
         href: https://audiobookshelf.lan
         description: Audiobook & podcast server
         icon: audiobookshelf.png
+        widget:
+          type: audiobookshelf
+          url: http://audiobookshelf:80
+          key: "{{HOMEPAGE_VAR_ABS_KEY}}"
+          fields: ["books", "podcasts"]
     - Kavita:
         href: https://kavita.lan
         description: Manga & comic reader
