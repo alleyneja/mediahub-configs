@@ -36,6 +36,8 @@ BENCH = Path('/srv/docker/ebook2audiobook/bench')  # bench.sh keeps run.log and 
 STATE = Path.home() / 'booksweep/state.json'
 SETTLE_SECONDS = 600
 MAX_ATTEMPTS = 3
+MAX_COPY_ATTEMPTS = 8  # the audiobook is made; only the copy into the library fails. Cheap (seconds), so more tries, same sweep cadence
+COPY_FAILED = 'the audiobook was made, but copying it into the library failed'
 
 
 @dataclass
@@ -159,13 +161,14 @@ def busy():
                                capture_output=True, text=True, check=True).stdout.strip())
 
 
-def convert(book):
-    """Exit status of the converter: 0 copied, 75 gave up waiting for the GPU, else failed."""
+def convert(book, prep=(), copy_only=False):
+    """Exit status of the converter: 0 copied, 75 gave up waiting for the GPU, else failed.
+    prep: extra prep_epub.py arguments saved for this book (--prep), e.g. ['--dropfile', 'part0001']."""
     name = f'sweep-{book.id}.epub'
-    subprocess.run(['python3', '-I', str(HERE / 'prep_epub.py'), book.epub, str(STAGING / name)], check=True)
+    subprocess.run(['python3', '-I', str(HERE / 'prep_epub.py'), book.epub, str(STAGING / name), *prep], check=True)
     dest = AUDIOBOOKS / safe(book.author) / (safe(book.title.split(':')[0]) + ' (%s)' % VOICE_NAME)
     return subprocess.run([str(HERE / 'run_when_gpu_free.sh'), f'sweep-{book.id}', f'/app/ebooks/{name}', str(dest)],
-                          env={**os.environ, 'QUIET': '1', 'MAX_WAIT_H': '6'}).returncode
+                          env={**os.environ, 'QUIET': '1', 'MAX_WAIT_H': '6', 'COPY_ONLY': '1' if copy_only else '0'}).returncode
 
 
 def failure_reason(label, bench=None):
@@ -183,7 +186,7 @@ def failure_reason(label, bench=None):
     except OSError:
         log = ''
     if 'exit code: 0' in summary_txt and 'output: /' in summary_txt:
-        return 'the audiobook was made, but copying it into the library failed (often folder permissions); the file is still in the bench folder'
+        return COPY_FAILED + ' (often folder permissions); the file is still in the bench folder'
     if 'has no sentences but is marked keep' in log:
         return 'the book has an empty block (a blank or image-only section), so the converter could not combine the chapters'
     if 'No valid text found' in log:
@@ -219,6 +222,12 @@ def summary(env, state):
 
 def main(argv):
     env, state = load_env(), load_state()
+    if argv[:1] == ['--prep']:  # --prep ID [prep_epub.py args...]; no args clears it. Kept across retries and failures.
+        entry = state.setdefault(argv[1], {})
+        entry['prep'] = argv[2:]
+        if not argv[2:]:
+            entry.pop('prep')
+        return save_state(state)
     if argv[:1] in (['--approve'], ['--retry']):
         entry = state.setdefault(argv[1], {})
         if not entry:  # not held yet (the sweep records holds one run at a time): take it from Calibre
@@ -229,7 +238,7 @@ def main(argv):
         book = next((b for b in calibre_books() if str(b.id) == argv[1]), None)
         if book:  # trust the file as it is now, not as it was when it was held
             entry.update(entry_for(book))
-        entry.update(status='approved' if argv[0] == '--approve' else 'retry', attempts=0, reason='')
+        entry.update(status='approved' if argv[0] == '--approve' else 'retry', attempts=0, copy_attempts=0, reason='')
         return save_state(state)
     if argv == ['--summary']:
         return summary(env, state)
@@ -252,8 +261,10 @@ def main(argv):
     if not book or busy():
         return
     print(datetime.now().isoformat(timespec='seconds'), 'converting', book.id, book.title, flush=True)
+    previous = state.get(str(book.id), {})
+    copy_only = str(previous.get('reason', '')).startswith(COPY_FAILED)
     try:
-        rc = convert(book)
+        rc = convert(book, previous.get('prep') or (), copy_only)
     except Exception as e:
         print(e, flush=True)
         rc = 1
@@ -262,14 +273,19 @@ def main(argv):
     if rc == 0:
         state[str(book.id)] = entry_for(book, status='done', finished_at=time.time())
     elif rc != 75:
-        attempts = previous.get('attempts', 0) + 1
-        status = 'failed' if attempts >= MAX_ATTEMPTS else 'approved' if previous.get('status') == 'approved' else 'retry'
         reason = failure_reason(f'sweep-{book.id}')
-        state[str(book.id)] = entry_for(book, status=status, attempts=attempts, reason=reason)
+        copy_failed = reason.startswith(COPY_FAILED)
+        attempts = previous.get('attempts', 0) + (0 if copy_failed else 1)
+        copies = previous.get('copy_attempts', 0) + (1 if copy_failed else 0)
+        limit_hit = copies >= MAX_COPY_ATTEMPTS if copy_failed else attempts >= MAX_ATTEMPTS
+        status = 'failed' if limit_hit else 'approved' if previous.get('status') == 'approved' else 'retry'
+        keep = {k: previous[k] for k in ('prep',) if previous.get(k)}
+        state[str(book.id)] = entry_for(book, status=status, attempts=attempts, copy_attempts=copies, reason=reason, **keep)
         if status == 'failed':
+            tries = copies if copy_failed else attempts
             save_state(state)  # first: a Discord outage must not reset the attempt count
             try:
-                post(env, f'**Gave up** on #{book.id} {book.title[:80]} after {attempts} tries: {reason}. Details on r9: /srv/docker/ebook2audiobook/bench/sweep-{book.id}/run.log')
+                post(env, f'**Gave up** on #{book.id} {book.title[:80]} after {tries} tries: {reason}. Details on r9: /srv/docker/ebook2audiobook/bench/sweep-{book.id}/run.log')
                 state[str(book.id)]['reported'] = True
             except OSError as e:
                 print('could not post:', e, flush=True)  # the daily summary picks it up

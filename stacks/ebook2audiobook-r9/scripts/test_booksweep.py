@@ -129,6 +129,41 @@ class Run(unittest.TestCase):
         self.assertEqual(booksweep.load_state()['1']['reason'], 'the book has an empty block')
         self.assertIn('the book has an empty block', post.call_args[0][1])
 
+    def test_a_failed_copy_is_retried_as_copy_only_and_not_counted_as_a_conversion_failure(self):
+        booksweep.save_state({'1': {'status': 'retry', 'attempts': 1, 'file_mtime': BOOK.mtime}})
+        reason = booksweep.COPY_FAILED + ' (often folder permissions)'
+        with mock.patch.object(booksweep, 'convert', return_value=1) as convert, \
+                mock.patch.object(booksweep, 'failure_reason', return_value=reason):
+            booksweep.main([])
+            entry = booksweep.load_state()['1']
+            self.assertEqual((entry['status'], entry['attempts'], entry['copy_attempts']), ('retry', 1, 1))
+            self.assertFalse(convert.call_args[0][2])                 # first time: a normal conversion
+            booksweep.main([])
+        self.assertTrue(convert.call_args[0][2])                      # the next sweep only copies
+        self.assertEqual(booksweep.load_state()['1']['copy_attempts'], 2)
+
+    def test_copy_only_gives_up_after_its_own_larger_limit(self):
+        booksweep.save_state({'1': {'status': 'retry', 'attempts': 0, 'copy_attempts': booksweep.MAX_COPY_ATTEMPTS - 1,
+                                    'reason': booksweep.COPY_FAILED, 'file_mtime': BOOK.mtime}})
+        with mock.patch.object(booksweep, 'convert', return_value=1), \
+                mock.patch.object(booksweep, 'failure_reason', return_value=booksweep.COPY_FAILED), \
+                mock.patch.object(booksweep, 'post'):
+            booksweep.main([])
+        self.assertEqual(booksweep.load_state()['1']['status'], 'failed')
+
+    def test_prep_options_are_saved_passed_on_and_survive_retry_and_failure(self):
+        booksweep.main(['--prep', '1', '--dropfile', 'part0001'])
+        self.assertEqual(booksweep.load_state()['1']['prep'], ['--dropfile', 'part0001'])
+        booksweep.save_state({'1': {**booksweep.load_state()['1'], 'status': 'retry', 'attempts': 0, 'file_mtime': BOOK.mtime}})
+        with mock.patch.object(booksweep, 'convert', return_value=1) as convert:
+            booksweep.main([])
+        self.assertEqual(list(convert.call_args[0][1]), ['--dropfile', 'part0001'])
+        self.assertEqual(booksweep.load_state()['1']['prep'], ['--dropfile', 'part0001'])   # kept after a failed try
+        booksweep.main(['--retry', '1'])
+        self.assertEqual(booksweep.load_state()['1']['prep'], ['--dropfile', 'part0001'])
+        booksweep.main(['--prep', '1'])
+        self.assertNotIn('prep', booksweep.load_state()['1'])
+
     def test_approve_works_before_the_sweep_has_held_the_book(self):
         booksweep.main(['--approve', '1'])
         self.assertEqual(booksweep.load_state()['1']['status'], 'approved')

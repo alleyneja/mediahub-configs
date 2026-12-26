@@ -35,6 +35,16 @@ gpu_free() {
   return 0
 }
 
+root=/srv/docker/ebook2audiobook
+# COPY_ONLY=1 (set by booksweep.py after a failure that happened AFTER the audiobook was made, e.g. "Permission denied" on the library
+# folder): skip the GPU wait and the ten-minute conversion and just copy the finished .m4b again. Dec 2026: Stardust was fully
+# reconverted three times for one permission problem.
+copy_only=0
+if [ "${COPY_ONLY:-0}" = 1 ] && grep -q 'exit code: 0' "$root/bench/$label/summary.txt" 2>/dev/null \
+   && [ -n "$(find "$root/audiobooks/bench/$label" -name '*.m4b' 2>/dev/null | head -1)" ]; then
+  copy_only=1; waited=0; rc=0
+  echo "$(date '+%F %T') $label: finished audiobook already exists; copying only"
+else
 echo "$(date '+%F %T') queued $label; waiting for a free GPU"
 notify "ebook2audiobook: queued **$label** - it will start once the GPU is free (lyrics re-timer finished, ${MIN_FREE_MIB} MiB free, nobody streaming) and post here when done."
 deadline=$(( $(date +%s) + MAX_WAIT_H * 3600 )); ok=0; queued_at=$(date +%s)
@@ -52,7 +62,7 @@ echo "$(date '+%F %T') GPU free after ${waited} min; converting"
 
 "$here/bench.sh" "$label" "$ebook" KOKORO_TTS "$@"
 rc=$?
-root=/srv/docker/ebook2audiobook
+fi
 summary=$(cat "$root/bench/$label/summary.txt" 2>/dev/null)
 f=$(find "$root/audiobooks/bench/$label" -name '*.m4b' | head -1)
 if [ $rc -ne 0 ] || [ -z "$f" ] || grep -q 'exit code: [1-9]' "$root/bench/$label/summary.txt" 2>/dev/null; then
