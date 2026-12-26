@@ -146,6 +146,14 @@ def post(env, text):
     urllib.request.urlopen(req, timeout=30).close()
 
 
+def prep_of(state, book_id):
+    """The saved --prep options for a book, as keyword args for entry_for(). Every place that REPLACES a book's
+    entry must pass this, or the options vanish (Dec 2026: holding Dante for its title-page check wiped its
+    drop rule, so approving it would have converted it with the navigation pages still in)."""
+    prep = state.get(str(book_id), {}).get('prep')
+    return {'prep': prep} if prep else {}
+
+
 def entry_for(book, **extra):
     return {'title': book.title, 'author': book.author, 'file_mtime': book.mtime, **extra}
 
@@ -251,7 +259,7 @@ def main(argv):
         return
     book, held = choose(books, items, state, now)
     for b, reason in held:
-        state[str(b.id)] = entry_for(b, status='held', reason=reason)
+        state[str(b.id)] = entry_for(b, status='held', reason=reason, **prep_of(state, b.id))
     save_state(state)
     if held:
         post(env, '**Held, not converted:**\n' + '\n'.join(f'- #{b.id} {b.title[:60]}: {r}' for b, r in held))
@@ -271,7 +279,7 @@ def main(argv):
     state = load_state()  # --approve/--retry may have run meanwhile
     previous = state.get(str(book.id), {})
     if rc == 0:
-        state[str(book.id)] = entry_for(book, status='done', finished_at=time.time())
+        state[str(book.id)] = entry_for(book, status='done', finished_at=time.time(), **prep_of(state, book.id))
     elif rc != 75:
         reason = failure_reason(f'sweep-{book.id}')
         copy_failed = reason.startswith(COPY_FAILED)

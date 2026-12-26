@@ -164,6 +164,20 @@ class Run(unittest.TestCase):
         booksweep.main(['--prep', '1'])
         self.assertNotIn('prep', booksweep.load_state()['1'])
 
+    def test_holding_or_finishing_a_book_keeps_its_saved_prep_options(self):
+        booksweep.save_state({'1': {'status': 'retry', 'attempts': 0, 'file_mtime': BOOK.mtime, 'prep': ['--dropfile', 'x']}})
+        with mock.patch.object(booksweep, 'choose', return_value=(None, [(BOOK, 'its title page does not show this title')])), \
+                mock.patch.object(booksweep, 'post'):
+            booksweep.main([])
+        self.assertEqual(booksweep.load_state()['1']['status'], 'held')
+        self.assertEqual(booksweep.load_state()['1']['prep'], ['--dropfile', 'x'])
+        booksweep.main(['--approve', '1'])
+        self.assertEqual(booksweep.load_state()['1']['prep'], ['--dropfile', 'x'])
+        with mock.patch.object(booksweep, 'convert', return_value=0):
+            booksweep.main([])
+        self.assertEqual(booksweep.load_state()['1']['status'], 'done')
+        self.assertEqual(booksweep.load_state()['1']['prep'], ['--dropfile', 'x'])
+
     def test_approve_works_before_the_sweep_has_held_the_book(self):
         booksweep.main(['--approve', '1'])
         self.assertEqual(booksweep.load_state()['1']['status'], 'approved')
