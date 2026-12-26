@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean an epub before ebook2audiobook converts it.
 
-    prep_epub.py <in.epub> <out.epub> [--drop REGEX]... [--dropfile REGEX]... [--verse] [--list]
+    prep_epub.py <in.epub> <out.epub> [--drop REGEX]... [--dropfile REGEX]... [--sub REGEX REPL]... [--verse] [--list]
 
 1. Drops documents nobody wants read aloud, matched on the document's first line of
    text (DEFAULT_DROP below, plus any --drop), and documents with no text at all
@@ -19,6 +19,10 @@
 
 --dropfile REGEX drops documents whose file name (href) matches, for sample chapters of the
 next book and similar that have no telling first line.
+
+--sub REGEX REPL rewrites the HTML of every kept document (re.S; REPL may use \1). For layouts the
+converter splits into text-less stubs: e2a aborts on a document with no sentence, e.g. a lone
+"chapter" label (Endurance).
 
 --list prints each document's first line and whether it would be dropped, writes nothing.
 Stdlib only. Run with python3 -I.
@@ -104,6 +108,9 @@ def main():
     dropfiles = []
     while '--dropfile' in args:
         i = args.index('--dropfile'); dropfiles.append(args[i + 1]); del args[i:i + 2]
+    subs = []
+    while '--sub' in args:
+        i = args.index('--sub'); subs.append((args[i + 1], args[i + 2])); del args[i:i + 3]
     listing = '--list' in args
     drops = list(DEFAULT_DROP)
     while '--drop' in args:
@@ -154,6 +161,9 @@ def main():
                     s = re.sub(r'<li>\s*<a[^>]*href="([^"#]+)[^"]*"[^>]*>.*?</a>\s*</li>', lambda m: '' if m.group(1) in drop else m.group(0), s, flags=re.S)
                 if do_verse:
                     s = verse(s)
+                if rel != nav_href:
+                    for pat, rep in subs:
+                        s = re.sub(pat, rep, s, flags=re.S)
                 data = decades(s).encode('utf-8')
             elif rel.endswith('.ncx'):
                 s = data.decode('utf-8')

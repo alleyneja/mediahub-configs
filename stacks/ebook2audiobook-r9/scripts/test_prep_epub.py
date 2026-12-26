@@ -57,6 +57,12 @@ class NestedNcx(unittest.TestCase):
         self.assertEqual(ncx.count('<navPoint'), 5)            # the 5 others untouched
         self.assertIn('Part001.html', ncx)
 
+    def test_sub_rewrites_kept_documents_only(self):
+        z = self.run_prep('--sub', r'first chapter', 'opening chapter', '--sub', r'(third) chapter', r'\1 part')
+        self.assertIn('The opening chapter has words', z.read('OEBPS/Chapter001.html').decode())
+        self.assertIn('The third part has words', z.read('OEBPS/Chapter003.html').decode())
+        self.assertIn('second chapter', z.read('OEBPS/Chapter002.html').decode())
+
 
 if __name__ == '__main__':
     unittest.main()
