@@ -3,6 +3,10 @@
         href: https://plex.lan
         description: Media server
         icon: plex.png
+        widget:
+          type: plex
+          url: http://192.168.0.22:32400
+          key: "{{HOMEPAGE_VAR_PLEX_TOKEN}}"
     - Threadfin:
         href: https://threadfin.lan/web
         description: IPTV proxy & channel manager
