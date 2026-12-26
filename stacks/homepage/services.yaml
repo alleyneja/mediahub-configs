@@ -33,6 +33,12 @@
         href: https://calibre-web.lan
         description: Ebook library
         icon: calibre-web.png
+        widget:
+          type: calibreweb
+          url: http://calibre-web-automated:8083
+          username: "{{HOMEPAGE_VAR_CWA_USERNAME}}"
+          password: "{{HOMEPAGE_VAR_CWA_PASSWORD}}"
+          fields: ["books", "authors"]
     # RETIRED 2026-09-21 (fleet-architecture D9); to restore, uncomment this block
 #    - RomM:
 #        href: https://romm.lan
