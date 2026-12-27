@@ -7,6 +7,8 @@ services:
     labels:
       # Constrain WUD to the Postgres 17 line; otherwise it proposes 19beta3-trixie. This DB is ~197 GB - a major upgrade is a planned migration, not an update.
       - wud.tag.include=^17(\.\d+)*$$
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113). Tag pin above keeps it on the same major version.
+      - wud.trigger.include=dockercompose.rreadingglassesdb
     environment:
       POSTGRES_USER: rreading-glasses
       POSTGRES_PASSWORD: ${RG_POSTGRES_PASSWORD}

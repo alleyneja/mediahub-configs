@@ -5,6 +5,8 @@ services:
     labels:
       # Constrain WUD to the Postgres 16 line; otherwise it proposes 19beta3-trixie. Major upgrades need pg_upgrade.
       - wud.tag.include=^16(\.\d+)*-alpine$$
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113). Tag pin above keeps it on the same major version.
+      - wud.trigger.include=dockercompose.nextcloudpostgres
     environment:
       POSTGRES_DB: nextcloud
       POSTGRES_USER: nextcloud
@@ -26,6 +28,8 @@ services:
     labels:
       # Constrain WUD to the Redis 7 line; otherwise 32bit-stretch is reported as an update.
       - wud.tag.include=^7(\.\d+)*-alpine$$
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113). Tag pin above keeps it on the same major version.
+      - wud.trigger.include=dockercompose.nextcloudredis
     command: redis-server --save 60 1 --loglevel warning
     volumes:
       - /srv/docker/nextcloud/redis:/data

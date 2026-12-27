@@ -9,6 +9,8 @@ services:
       # pg_upgrade and a planned migration -- it is never a click-to-update.
       # Pinned to the major line so WUD still surfaces real 16.x patch releases.
       - wud.tag.include=^16(\.\d+)*-alpine$$
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113). Tag pin above keeps it on the same major version.
+      - wud.trigger.include=dockercompose.mealiepostgres
     environment:
       POSTGRES_USER: mealie
       POSTGRES_DB: mealie

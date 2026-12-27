@@ -31,6 +31,8 @@ services:
       # reported as an update: a beta, on a different base OS, two majors ahead.
       # A Postgres major upgrade needs pg_upgrade -- never a click-to-update.
       - wud.tag.include=^17(\.\d+)*-alpine$$
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113). Tag pin above keeps it on the same major version.
+      - wud.trigger.include=dockercompose.scanopypostgres
     environment:
       POSTGRES_DB: scanopy
       POSTGRES_USER: postgres

@@ -51,6 +51,8 @@ services:
     labels:
       # Constrain WUD to the Redis 7 line. Without it, 32bit-stretch is reported as an update - a 32-bit build on a decade-old Debian base.
       - wud.tag.include=^7(\.\d+)*-alpine$$
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113). Tag pin above keeps it on the same major version.
+      - wud.trigger.include=dockercompose.immichredis
     command: redis-server --save 60 1 --loglevel warning
     volumes:
       - /srv/docker/immich/redis:/data
