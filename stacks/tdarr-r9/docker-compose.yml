@@ -18,6 +18,9 @@ services:
     # Pinned like every image on this fleet (no blanket auto-updates). 3.13.00 is the newest release as of 2026-12-16.
     image: ghcr.io/haveagitgat/tdarr:3.13.00
     container_name: tdarr
+    labels:
+      # Manual WUD update button (stacks/wud-r9/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.tdarr
     runtime: nvidia
     environment:
       - TZ=America/Chicago

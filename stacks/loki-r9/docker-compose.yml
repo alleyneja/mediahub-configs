@@ -44,6 +44,9 @@ services:
   alloy:
     image: grafana/alloy:v1.20.1
     container_name: alloy
+    labels:
+      # Manual WUD update button (stacks/wud-r9/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.alloyr9
     command: run --server.http.listen-addr=127.0.0.1:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
     environment:
       - HOST_LABEL=r9

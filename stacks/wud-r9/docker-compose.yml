@@ -50,6 +50,19 @@ services:
       WUD_TRIGGER_DOCKERCOMPOSE_CADDYR9_AUTO: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_CADDYR9_INCLUDEBYDEFAULT: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_CADDYR9_BACKUP: "true"
+      # #113 (2026-12-27): alloy, subgen, tdarr had no button
+      WUD_TRIGGER_DOCKERCOMPOSE_ALLOYR9_FILE: /home/jay/mediahub-configs/stacks/loki-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_ALLOYR9_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_ALLOYR9_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_ALLOYR9_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_SUBGEN_FILE: /home/jay/mediahub-configs/stacks/subgen-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_SUBGEN_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_SUBGEN_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_SUBGEN_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_TDARR_FILE: /home/jay/mediahub-configs/stacks/tdarr-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_TDARR_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_TDARR_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_TDARR_BACKUP: "true"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # Whole stack directories at their real host path, so edits and .back files land on the host.
@@ -61,6 +74,8 @@ services:
       - /home/jay/mediahub-configs/stacks/loki-r9:/home/jay/mediahub-configs/stacks/loki-r9
       - /home/jay/mediahub-configs/stacks/ebook2audiobook-r9:/home/jay/mediahub-configs/stacks/ebook2audiobook-r9
       - /home/jay/mediahub-configs/stacks/caddy-r9:/home/jay/mediahub-configs/stacks/caddy-r9
+      - /home/jay/mediahub-configs/stacks/subgen-r9:/home/jay/mediahub-configs/stacks/subgen-r9
+      - /home/jay/mediahub-configs/stacks/tdarr-r9:/home/jay/mediahub-configs/stacks/tdarr-r9
       - /srv/docker/wud:/store
     ports:
       - "100.121.244.45:3010:3000"   # tailnet only: caddy and Homepage on production reach it here

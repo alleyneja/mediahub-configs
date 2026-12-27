@@ -73,6 +73,9 @@ services:
   subgen:
     image: mccloud/subgen:2026.07.3
     container_name: subgen
+    labels:
+      # Manual WUD update button (stacks/wud-r9/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.subgen
     runtime: nvidia
     environment:
       - PUID=1000
