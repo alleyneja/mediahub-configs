@@ -117,6 +117,18 @@ class Main(Base):
         self.assertEqual(tme.load_state()["rl"], {})
 
 
+class Classify(Base):
+    def test_missing_candidates_is_a_file_problem_not_a_rate_limit(self):
+        now = datetime.now(tme.BAZARR_LOG_TZ)
+        line = (f"{now:%Y-%m-%d %H:%M:%S} | ERROR | BAZARR encountered an error translating with Gemini: 'candidates'\n")
+        p = os.path.join(self.d.name, "bazarr.log")
+        with open(p, "w") as f:
+            f.write(line)
+        with mock.patch.object(tme, "BAZARR_LOG_PATH", p):
+            cat, _ = tme.classify_bazarr_log_error_since(datetime.now(timezone.utc) - timedelta(seconds=30), "/x")
+        self.assertEqual(cat, "malformed_json")
+
+
 class ApiKeyNeverPrinted(Base):
     def test_patch_timeout_returns_without_the_command(self):
         def boom(*a, **k): raise subprocess.TimeoutExpired(a[0], 30)

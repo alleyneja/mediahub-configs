@@ -181,6 +181,14 @@ What the script does now:
   first run with this code.
 - A curl timeout no longer prints the Bazarr API key into the log.
 
+**Why the 429s happened in the first place:** the file first in line (To Catch a Predator S01E07, .en.hi.srt)
+contains passages Gemini refuses outright (`promptFeedback.blockReason: PROHIBITED_CONTENT`, checked with
+direct API calls: 3 of 6 chunks of 100 lines were blocked, the rest translated fine). Bazarr then fails with
+`'candidates'`, splits the batch and retries, and that retry storm is what exceeds 15 requests/min.
+Such a file can never be translated by Gemini. The script now treats `'candidates'` as a real failure of
+that file (excluded after 2 runs, retried after 14 days). Its Spanish subtitle has to come from another
+source (a Bazarr provider, or another translator).
+
 To see Google's raw reply, add a `logger.error(response.status_code, response.text)` line at the top
 of `_handle_rate_limited_key` in Bazarr's `gemini_translator.py`; Bazarr does not log it itself.
 Tests: `python3 -m unittest test_translate_missing_es` in `stacks/arr-stack/scripts`.

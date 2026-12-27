@@ -58,6 +58,9 @@ MALFORMED_JSON_MARKERS = (
     "Gemini returned", "Gemini has returned different indices",
     "Expecting ','", "Expecting value", "Extra data",
     "Invalid control character", "Invalid \\uXXXX escape",
+    # Gemini refused part of the file (promptFeedback.blockReason = PROHIBITED_CONTENT) and sent no
+    # "candidates" at all: a problem with this file, not a rate limit, and it never succeeds on retry.
+    "translating with Gemini: 'candidates'",
 )
 
 
