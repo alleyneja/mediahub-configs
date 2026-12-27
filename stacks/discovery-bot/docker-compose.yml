@@ -6,6 +6,9 @@ services:
     build: .
     image: discovery-bot:local
     container_name: discovery-bot
+    labels:
+      # Not watched by WUD (#113): a locally built image (discovery-bot:local) that WUD cannot look up in a registry.
+      - wud.watch=false
     restart: unless-stopped
     # Must reach Aurral (:3001), Lidarr (:8686) and Prowlarr (:9696) on localhost.
     network_mode: host

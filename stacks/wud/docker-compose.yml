@@ -2,6 +2,9 @@ services:
   wud:
     image: getwud/wud:9.10.1
     container_name: wud
+    labels:
+      # Not watched by WUD (#113): WUD does not update itself; bump the pinned image tag here by hand.
+      - wud.watch=false
     environment:
       TZ: America/Chicago
       # v9.0.0 made auth mandatory -- WUD refuses to start with no admin
