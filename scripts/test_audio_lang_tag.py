@@ -10,6 +10,17 @@ def trk(lang='', commentary=False, pos=1):
     return {'index': pos, 'audio_pos': pos, 'codec': 'aac', 'ch': 2, 'lang': lang, 'title': '', 'commentary': commentary}
 
 
+class Recheck(unittest.TestCase):
+    def test_english_majority_is_tagged_even_with_noise_samples(self):
+        self.assertEqual(alt.decide_recheck(['en', 'nn', 'en', 'ja', 'en', 'en', 'en'])[0], 'tag')
+
+    def test_a_mostly_foreign_file_stays_held(self):
+        self.assertEqual(alt.decide_recheck(['ja', 'ja', 'en', 'ja', 'ja', 'en', 'ja'])[0], 'review')
+
+    def test_borderline_is_held(self):
+        self.assertEqual(alt.decide_recheck(['en', 'en', 'en', 'en', 'nn', 'ja', 'es'])[0], 'review')
+
+
 class Decisions(unittest.TestCase):
     def test_english_original_with_untagged_tracks_is_a_candidate(self):
         self.assertEqual(alt.classify([trk()], 'English', '/x/a.mkv')[0], 'candidate')

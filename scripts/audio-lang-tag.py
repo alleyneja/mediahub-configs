@@ -9,6 +9,9 @@ Three steps, each safe to rerun:
                              (ffprobe) and sort into candidate / review / stale / missing.  READ-ONLY.
   check  SCAN.json OUT.jsonl for each MKV candidate, ask SubGen (Whisper) what language 2 samples of 30 s are.
                              Decide "tag eng" ONLY if both say English; everything else goes to review.  READ-ONLY.
+  recheck DECISIONS.jsonl OUT.jsonl
+                             sample the files `check` held back at 5 more positions; tag if English is at least
+                             5 of 7 samples (noise is often called a random language).  READ-ONLY.
   apply  OUT.jsonl [--write] [--limit N]
                              print what would change; with --write set language=eng in the file HEADER with
                              mkvpropedit (no re-encode, no re-mux) and log every old value so it can be undone.
@@ -31,6 +34,7 @@ MAP = {'/data/movies/': '/mnt/media/movies/', '/data/tv/': '/mnt/media/tv/'}
 SUBGEN = 'http://100.121.244.45:9000/detect-language'
 SSH_R9 = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'HostKeyAlias=192.168.0.149', 'jay@192.168.0.22']
 MIN_FREE_MIB = 6144           # stop checking if r9's GPU has less free: the book conversions come first
+RECHECK_POINTS = (0.10, 0.40, 0.50, 0.75, 0.85)  # extra samples for files held back by `check`
 SAMPLE_POINTS = (0.25, 0.60)  # fractions of the file; both must hear English
 LOG = os.path.expanduser('~/logs/audio-lang-tag.jsonl')
 
@@ -61,6 +65,15 @@ def decide(heard):
     if heard and all(h == 'en' for h in heard):
         return 'tag', 'every sample is English'
     return 'review', f'Whisper heard {heard}, not English at every sample'
+
+
+def decide_recheck(heard, need=5):
+    """heard: every sample so far (original two plus the extra ones). Whisper often calls silence, music or a
+    cartoon noise a random language, so require English to be the clear majority rather than unanimous."""
+    en = sum(1 for h in heard if h == 'en')
+    if en >= need:
+        return 'tag', f'{en} of {len(heard)} samples are English'
+    return 'review', f'only {en} of {len(heard)} samples are English'
 
 
 def mkvpropedit_args(path, audio_positions):
@@ -185,6 +198,28 @@ def cmd_check(scan, out, limit=None):
     print('check finished')
 
 
+def cmd_recheck(decisions, out):
+    """Sample the files `check` held back at more positions. Same record format, so `apply` takes the output."""
+    recs = [json.loads(line) for line in open(decisions) if line.strip()]
+    todo = [r for r in recs if r['action'] == 'review' and r.get('heard')]
+    print(f'{len(todo)} held files to re-sample', flush=True)
+    with open(out, 'a') as fh:
+        for r in todo:
+            try:
+                tracks, dur = probe(r['path'])
+                real = [t for t in tracks if not t['commentary'] and t['lang'] in ('', 'und')]
+                st = os.stat(r['path'])
+                heard = r['heard'] + [detect(sample(r['path'], real[0]['index'], dur * p)) for p in RECHECK_POINTS]
+                action, why = decide_recheck(heard)
+                positions = [t['audio_pos'] for t in real]
+            except Exception as e:  # noqa: BLE001
+                heard, action, why, positions, st = r['heard'], 'review', f'recheck failed: {e}', r['positions'], os.stat(r['path'])
+            fh.write(json.dumps({**r, 'heard': heard, 'action': action, 'why': why, 'positions': positions,
+                                 'size': st.st_size, 'mtime': st.st_mtime}) + '\n')
+            fh.flush()
+            print(action, heard, os.path.basename(r['path']), flush=True)
+
+
 # ---------- writing ----------
 
 def log(rec):
@@ -249,6 +284,8 @@ def main(argv):
         return cmd_scan(argv[1])
     if argv[:1] == ['check'] and len(argv) >= 3:
         return cmd_check(argv[1], argv[2], int(argv[argv.index('--limit') + 1]) if '--limit' in argv else None)
+    if argv[:1] == ['recheck'] and len(argv) == 3:
+        return cmd_recheck(argv[1], argv[2])
     if argv[:1] == ['apply'] and len(argv) >= 2:
         return cmd_apply(argv[1], '--write' in argv, int(argv[argv.index('--limit') + 1]) if '--limit' in argv else None)
     if argv[:1] == ['undo'] and len(argv) >= 2:
