@@ -162,6 +162,29 @@ way the path bug's false failures did. Given the root cause above is fixed, this
 rarely trigger — if an episode ends up excluded, delete its entry from that file to
 retry it.
 
+## Rate limits are per minute, not per day (2026-12-27, #118)
+
+Google's reply to the failing requests was `429 RESOURCE_EXHAUSTED: ... requests per minute limit
+exceeded on Free Tier, limit: 15 ... retry in 27s`. Bazarr splits a failed batch in halves and
+retries each up to 3 times, so one badly-behaved file can fire more than 15 requests in a minute,
+and with a single key Bazarr then aborts that whole file. The script used to read that as "daily
+quota gone", write a one-day cooldown and stop, and since the same file was first in line every
+day, nothing was translated from Dec 23 to Dec 27.
+
+What the script does now:
+- A rate-limited item goes to the back of the queue once, and the script waits 70 s before the next.
+- Rate limited again on the retry: skipped for 20 h (never blocklisted for that alone). Rate limited
+  on 3 separate runs: counted as one real failure.
+- The one-day cooldown is only written after 3 rate limits **in a row**.
+- Excluded items (`translate-missing-es-blocklist.json`) are released after 14 days for two fresh
+  tries; timestamps live in `translate-missing-es-state.json`. Legacy entries were stamped on the
+  first run with this code.
+- A curl timeout no longer prints the Bazarr API key into the log.
+
+To see Google's raw reply, add a `logger.error(response.status_code, response.text)` line at the top
+of `_handle_rate_limited_key` in Bazarr's `gemini_translator.py`; Bazarr does not log it itself.
+Tests: `python3 -m unittest test_translate_missing_es` in `stacks/arr-stack/scripts`.
+
 ## Scheduled via cron (2026-09-16)
 
 Runs every 30 minutes (`crontab -l`), guarded by `flock` so overlapping runs can't stack:

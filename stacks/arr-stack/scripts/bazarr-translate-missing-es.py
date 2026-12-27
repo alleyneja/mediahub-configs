@@ -84,6 +84,12 @@ POLL_INTERVAL = 8
 POLL_TIMEOUT = 240  # seconds per item
 CONSECUTIVE_FAILURE_LIMIT = 5
 SKIP_AFTER_ATTEMPTS = 2  # exclude an item from the worklist after this many failed runs
+STATE_PATH = "/srv/docker/bazarr/config/translate-missing-es-state.json"
+BLOCK_EXPIRE_DAYS = 14   # an excluded item gets two fresh tries after this long
+RL_SKIP_HOURS = 20       # an item that was rate limited twice in one run waits this long
+RL_WAIT_SECONDS = 70     # Google's free tier allows 15 requests/min; its 429s say "retry in ~30s"
+RL_STREAK_LIMIT = 3      # this many rate limits in a row = the daily quota is really gone
+RL_FAILURES_TO_COUNT = 3 # an item rate limited on this many separate days is counted as a real failure
 
 
 def log(msg):
@@ -101,13 +107,83 @@ def load_attempts():
         return {"episode": {}, "movie": {}}
 
 
+def load_state():
+    try:
+        with open(STATE_PATH, "r") as f:
+            st = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        st = {}
+    st.setdefault("failed_at", {})
+    st.setdefault("rl", {})
+    return st
+
+
+def save_state(st):
+    with open(STATE_PATH, "w") as f:
+        json.dump(st, f)
+
+
 def record_failure(kind, item_id):
     attempts = load_attempts()
     key = str(item_id)
     attempts[kind][key] = attempts[kind].get(key, 0) + 1
     with open(BLOCKLIST_PATH, "w") as f:
         json.dump(attempts, f)
+    st = load_state()
+    st["failed_at"][f"{kind}:{key}"] = datetime.now(timezone.utc).isoformat()
+    save_state(st)
     return attempts[kind][key]
+
+
+def expire_blocklist(now=None):
+    """Give excluded items two fresh tries after BLOCK_EXPIRE_DAYS. Entries that have no
+    timestamp yet (written before this existed) are stamped now, so they expire 14 days
+    from the first run with this code. Returns the number of items released."""
+    now = now or datetime.now(timezone.utc)
+    attempts = load_attempts()
+    st = load_state()
+    released = 0
+    for kind in ("episode", "movie"):
+        for key in [k for k, v in attempts[kind].items() if v >= SKIP_AFTER_ATTEMPTS]:
+            tag = f"{kind}:{key}"
+            stamp = st["failed_at"].get(tag)
+            if stamp is None:
+                st["failed_at"][tag] = now.isoformat()
+                continue
+            if now - datetime.fromisoformat(stamp) > timedelta(days=BLOCK_EXPIRE_DAYS):
+                del attempts[kind][key]
+                del st["failed_at"][tag]
+                released += 1
+    if released:
+        with open(BLOCKLIST_PATH, "w") as f:
+            json.dump(attempts, f)
+    save_state(st)
+    return released
+
+
+def note_rate_limit(kind, item_id, now=None):
+    """Remember that this item was rate limited again after being retried. Returns how many
+    separate times (runs) that has happened."""
+    now = now or datetime.now(timezone.utc)
+    st = load_state()
+    e = st["rl"].setdefault(f"{kind}:{item_id}", {"n": 0})
+    e["n"] += 1
+    e["at"] = now.isoformat()
+    save_state(st)
+    return e["n"]
+
+
+def clear_rate_limit(kind, item_id):
+    st = load_state()
+    if st["rl"].pop(f"{kind}:{item_id}", None) is not None:
+        save_state(st)
+
+
+def recently_rate_limited(kind, item_id, st=None, now=None):
+    now = now or datetime.now(timezone.utc)
+    st = st or load_state()
+    e = st["rl"].get(f"{kind}:{item_id}")
+    return bool(e and now - datetime.fromisoformat(e["at"]) < timedelta(hours=RL_SKIP_HOURS))
 
 
 def read_cooldown_until():
@@ -182,7 +258,10 @@ def api_get(path, params=None):
     if params:
         for k, v in params.items():
             args += ["--data-urlencode", f"{k}={v}", "-G"]
-    out = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    try:
+        out = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Bazarr API GET {path} timed out") from None  # the command line holds the API key
     return json.loads(out.stdout)
 
 
@@ -191,7 +270,10 @@ def api_patch(data):
             f"{BASE}/subtitles", "-H", f"X-API-KEY: {APIKEY}"]
     for k, v in data.items():
         args += ["--data-urlencode", f"{k}={v}"]
-    out = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    try:
+        out = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return "timeout"  # not 204, so callers treat it as a failure; never print args (API key)
     return out.stdout.strip()
 
 
@@ -200,10 +282,12 @@ def get_wanted(kind, attempts):
     d = api_get(path, {"start": 0, "length": -1})
     id_key = "sonarrEpisodeId" if kind == "episode" else "radarrId"
     blocked = {k for k, v in attempts[kind].items() if v >= SKIP_AFTER_ATTEMPTS}
+    st = load_state()
     return [x for x in d["data"]
             if any(m["code2"] == "es" for m in x["missing_subtitles"])
             and not any(m["code2"] == "en" for m in x["missing_subtitles"])
-            and str(x[id_key]) not in blocked]
+            and str(x[id_key]) not in blocked
+            and not recently_rate_limited(kind, x[id_key], st)]
 
 
 def get_detail(kind, item_id):
@@ -292,7 +376,7 @@ def process_one(kind, item):
         category, snippet = classify_bazarr_log_error_since(request_time, en_sub["path"])
 
         if category == "rate_limited":
-            log(f"RATE_LIMITED {kind} {item_id} ({title} {epno}): Gemini daily quota exhausted "
+            log(f"RATE_LIMITED {kind} {item_id} ({title} {epno}): Gemini rate limit "
                 f"after {waited}s - not counting against this item")
             return "rate_limited"
 
@@ -319,11 +403,15 @@ def main():
     now = datetime.now(timezone.utc)
     if cooldown_until and now < cooldown_until:
         log(f"=== translate-missing-es skipped: in cooldown until {cooldown_until.isoformat()} "
-            f"(Gemini daily quota exhausted) ===")
+            f"({RL_STREAK_LIMIT} Gemini rate limits in a row) ===")
         return
 
     log("=== translate-missing-es run started ===")
+    released = expire_blocklist()
+    if released:
+        log(f"released {released} excluded item(s) after {BLOCK_EXPIRE_DAYS} days for a fresh try")
     consecutive_failures = 0
+    rl_streak = 0
     counts = {"ok": 0, "fail": 0, "timeout": 0, "skip": 0,
               "rate_limited": 0, "permission_error": 0, "malformed_json": 0}
 
@@ -333,15 +421,40 @@ def main():
         excluded = sum(1 for v in attempts[kind].values() if v >= SKIP_AFTER_ATTEMPTS)
         log(f"{kind}: {len(worklist)} candidates (Spanish missing, English present)"
             + (f", {excluded} excluded as repeatedly-failing" if excluded else ""))
-        for item in worklist:
+        id_key = "sonarrEpisodeId" if kind == "episode" else "radarrId"
+        queue = list(worklist)   # appended to while iterating: rate-limited items go to the back once
+        deferred = set()
+        for item in queue:
             result = process_one(kind, item)
             counts[result] += 1
             if result == "rate_limited":
-                until = write_cooldown_until_next_quota_reset()
-                log(f"STOPPING: Gemini daily quota exhausted, cooling down until "
-                    f"{until.isoformat()} - not blocklisting the item in progress.")
-                log(f"=== run ended early: {counts} ===")
-                return
+                item_id = item[id_key]
+                rl_streak += 1
+                if rl_streak >= RL_STREAK_LIMIT:
+                    until = write_cooldown_until_next_quota_reset()
+                    log(f"STOPPING: {rl_streak} Gemini rate limits in a row, so the quota looks "
+                        f"really exhausted; cooling down until {until.isoformat()} - not "
+                        f"blocklisting the item in progress.")
+                    log(f"=== run ended early: {counts} ===")
+                    return
+                if item_id not in deferred:
+                    deferred.add(item_id)
+                    queue.append(item)
+                    log(f"deferred {kind} {item_id} to the back of the queue; waiting "
+                        f"{RL_WAIT_SECONDS}s for the per-minute limit to clear")
+                else:
+                    n = note_rate_limit(kind, item_id)
+                    log(f"{kind} {item_id} was rate limited again on retry; skipping it for "
+                        f"{RL_SKIP_HOURS}h (rate-limited on {n} run(s))")
+                    if n >= RL_FAILURES_TO_COUNT:
+                        c = record_failure(kind, item_id)
+                        log(f"{kind} {item_id}: rate limited on {n} separate runs, counting it as a "
+                            f"failure (attempt {c}{', excluding for ' + str(BLOCK_EXPIRE_DAYS) + ' days' if c >= SKIP_AFTER_ATTEMPTS else ''})")
+                time.sleep(RL_WAIT_SECONDS)
+                continue
+            rl_streak = 0
+            if result == "ok":
+                clear_rate_limit(kind, item[id_key])
             if result in ("fail", "timeout", "malformed_json", "permission_error"):
                 consecutive_failures += 1
             else:
