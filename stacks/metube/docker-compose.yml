@@ -17,6 +17,9 @@ services:
   metube:
     image: ghcr.io/alexta69/metube:latest
     container_name: metube
+    labels:
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.metube
     environment:
       TZ: America/Chicago
       UID: 1000

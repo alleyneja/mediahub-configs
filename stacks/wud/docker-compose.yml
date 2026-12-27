@@ -228,6 +228,35 @@ services:
       WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFAUDIOBOOKS_AUTO: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFAUDIOBOOKS_INCLUDEBYDEFAULT: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_BOOKSHELFAUDIOBOOKS_BACKUP: "true"
+      # #113 (2026-12-27): buttons for apps that had none
+      WUD_TRIGGER_DOCKERCOMPOSE_ALLOY_FILE: /home/jay/mediahub-configs/stacks/alloy/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_ALLOY_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_ALLOY_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_ALLOY_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_KAVITA_FILE: /home/jay/mediahub-configs/stacks/kavita/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_KAVITA_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_KAVITA_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_KAVITA_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_METUBE_FILE: /home/jay/mediahub-configs/stacks/metube/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_METUBE_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_METUBE_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_METUBE_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_SUWAYOMI_FILE: /home/jay/mediahub-configs/stacks/suwayomi/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_SUWAYOMI_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_SUWAYOMI_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_SUWAYOMI_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_OPENGYMAPI_FILE: /home/jay/mediahub-configs/stacks/opengym/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_OPENGYMAPI_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_OPENGYMAPI_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_OPENGYMAPI_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_OPENGYMWEB_FILE: /home/jay/mediahub-configs/stacks/opengym/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_OPENGYMWEB_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_OPENGYMWEB_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_OPENGYMWEB_BACKUP: "true"
+      WUD_TRIGGER_DOCKERCOMPOSE_NEXTCLOUDCRON_FILE: /home/jay/mediahub-configs/stacks/nextcloud/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_NEXTCLOUDCRON_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_NEXTCLOUDCRON_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_NEXTCLOUDCRON_BACKUP: "true"
       # caddy: restart drops every .lan site for a few seconds.
       WUD_TRIGGER_DOCKERCOMPOSE_CADDY_FILE: /home/jay/mediahub-configs/stacks/caddy/docker-compose.yml
       WUD_TRIGGER_DOCKERCOMPOSE_CADDY_AUTO: "false"
@@ -291,6 +320,11 @@ services:
       - /home/jay/mediahub-configs/stacks/caddy:/home/jay/mediahub-configs/stacks/caddy
       - /home/jay/mediahub-configs/stacks/adguard:/home/jay/mediahub-configs/stacks/adguard
       - /home/jay/mediahub-configs/stacks/gluetun:/home/jay/mediahub-configs/stacks/gluetun
+      - /home/jay/mediahub-configs/stacks/alloy:/home/jay/mediahub-configs/stacks/alloy
+      - /home/jay/mediahub-configs/stacks/kavita:/home/jay/mediahub-configs/stacks/kavita
+      - /home/jay/mediahub-configs/stacks/metube:/home/jay/mediahub-configs/stacks/metube
+      - /home/jay/mediahub-configs/stacks/suwayomi:/home/jay/mediahub-configs/stacks/suwayomi
+      - /home/jay/mediahub-configs/stacks/opengym:/home/jay/mediahub-configs/stacks/opengym
       - /srv/docker/visibility/wud:/store
     networks:
       - mediahub_internal

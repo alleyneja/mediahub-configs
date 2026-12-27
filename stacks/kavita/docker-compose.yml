@@ -5,6 +5,8 @@ services:
     labels:
       # :latest/moving tag: WUD only reports updates with digest watching on
       - wud.watch.digest=true
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.kavita
     user: "1000:1000"
     environment:
       TZ: America/Chicago

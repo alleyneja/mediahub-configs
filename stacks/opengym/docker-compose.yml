@@ -15,6 +15,9 @@ services:
   api:
     image: ghcr.io/duartesantos8/opengym-api:latest
     container_name: opengym-api
+    labels:
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.opengymapi
     env_file: .env
     environment:
       # Internal port only; nginx proxies here. Not published.
@@ -34,6 +37,9 @@ services:
   web:
     image: ghcr.io/duartesantos8/opengym-web:latest
     container_name: opengym-web
+    labels:
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.opengymweb
     depends_on:
       api:
         condition: service_started

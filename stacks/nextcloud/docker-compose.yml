@@ -89,6 +89,8 @@ services:
     container_name: nextcloud-cron
     labels:
       - wud.tag.include=^(30|31)-apache$$
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.nextcloudcron
     # 33:10 for the same NAS-ACL reason as APACHE_RUN_GROUP above. busybox crond (/cron.sh) would run the job with
     # www-data's primary group 33, so a plain loop replaces it (2026-09-25).
     user: "33:10"

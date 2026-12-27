@@ -2,6 +2,9 @@ services:
   suwayomi:
     image: ghcr.io/suwayomi/tachidesk:stable
     container_name: suwayomi
+    labels:
+      # Manual WUD update button (stacks/wud/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.suwayomi
     user: "1000:1000"
     environment:
       TZ: America/Chicago
