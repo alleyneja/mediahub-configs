@@ -27,6 +27,20 @@ class MeasureIsolation(unittest.TestCase):
         self.assertFalse(first & {a for c in used for a in c})
 
 
+class RateLimit(unittest.TestCase):
+    def test_one_rate_limit_does_not_write_the_day_long_cooldown(self):
+        ok, off = ["PASS", []], ["FAIL", ["a usable window reads +3.3 s"]]
+        r = {"en": ok, "es": off}
+        t = mock.MagicMock()
+        t.row.return_value = ("movie", 1, 2, "Some Movie")
+        t.quota_out.return_value = False
+        p = {"video": "/v.mkv", "en": "/a.en.srt", "es": "/a.es.srt"}
+        with mock.patch.object(sw, "swap", return_value="rate_limited"):
+            self.assertFalse(sw.handle(t, p, r))
+        t.tr.write_cooldown_until_next_quota_reset.assert_not_called()
+        self.assertNotIn("tries", r)                                   # not counted against the title
+
+
 class Decide(unittest.TestCase):
     def test_what_counts_as_bad(self):
         self.assertFalse(sw.bad("PASS", []))

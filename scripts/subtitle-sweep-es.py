@@ -210,7 +210,10 @@ def handle(t, p, r):
                 return False
             out = swap(p["es"], BACKUPS, lambda: t.translate(p), lambda: t.measure(p["video"], [p["es"]])[0] or ["FAIL", ["not measured"]])
             if out == "rate_limited":
-                t.tr.write_cooldown_until_next_quota_reset()
+                # Gemini's free tier allows 15 requests a MINUTE (#118): one 429 is not "the day's quota is gone", so do not write the
+                # day-long cooldown here (it also blocked the translate cron). The next 15-minute tick tries again; the cron script
+                # sets the cooldown itself after 3 rate limits in a row.
+                print(f"{title}: rate limited; will try again next tick", flush=True)
                 return False
             r["tries"] = r.get("tries", 0) + 1
             if out == "replaced" or r["tries"] >= 2:
