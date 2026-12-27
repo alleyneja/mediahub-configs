@@ -164,6 +164,67 @@ class T(unittest.TestCase):
         self.assertEqual(tv.guards.count("Alpha"), 1)
         self.assertEqual(sorted(tvs["handled"]), ["eid:11", "eid:12"])
 
+    def test_foreign_audio(self):
+        def mk(*tracks):
+            return json.dumps({"streams": [{"tags": x} for x in tracks]})
+        self.assertEqual(enf.foreign_audio(mk({"language": "spa"})), "spa")
+        self.assertEqual(enf.foreign_audio(mk({"language": "spa"}, {"language": "und", "title": "Stereo AAC (compatible)"})), "spa")
+        self.assertEqual(enf.foreign_audio(mk({"language": "eng", "title": "Commentary"}, {"language": "spa"})), "spa")
+        self.assertEqual(enf.foreign_audio(mk({"language": "jpn", "title": "Director commentary"})), None)
+        self.assertEqual(enf.foreign_audio(mk({})), None)                       # untagged: audio_ok already accepts these
+        self.assertEqual(enf.foreign_audio(mk({"language": "eng"})), None)      # has English: not foreign
+        self.assertEqual(enf.foreign_audio("not json"), None)
+        self.assertEqual(enf.foreign_audio(json.dumps({"streams": []})), None)
+
+    def test_tv_core_measures_foreign_audio_and_only_reports(self):
+        said, replaced_calls = [], []
+        class TV:
+            THIS_SHOW_MSG = "STOP"
+            CURRENT_SHOW = CURRENT_VIDEO = None
+            def find_episode_by_id(self, eid):
+                return {"show": "Novela", "title": f"Novela S01E0{eid}", "video": "/v.mkv", "video_c": "/v.mkv", "sub": "/s", "sub_c": "/s", "lang": "en", "hist": (None,) * 5}
+            def guard(self): pass
+            def measure_one(self, a, b):
+                return {"x": 1}, ("FAIL" if self.n % 2 else "PASS"), ["a usable window reads +9.0 s"]
+        tv = TV(); tv.n = 0
+        calls = iter([1, 0, 1])
+        tv.measure_one = lambda a, b: ({"x": 1}, "FAIL" if next(calls) else "PASS", ["a usable window reads +9.0 s"])
+        probe = json.dumps({"streams": [{"tags": {"language": "spa"}}]})
+        saved = (enf.probe_audio, enf.say, enf.do_replace_tv)
+        enf.probe_audio, enf.say = (lambda v: probe), (lambda msg, quiet: said.append(msg))
+        enf.do_replace_tv = lambda *a, **k: replaced_calls.append(a) or "done"
+        try:
+            tvs = enf.new_tv_state(0)
+            work = [{"eid": i, "path": None, "fp": None, "key": f"eid:{i}"} for i in (1, 2, 3)]
+            measured, replaced = enf.tv_core({}, "backlog_tv", tvs, tv, work, False, 40, 2, 40, 600)
+        finally:
+            enf.probe_audio, enf.say, enf.do_replace_tv = saved
+        self.assertEqual((measured, replaced), (3, 0))
+        self.assertEqual(replaced_calls, [])                                   # never replaced
+        self.assertEqual(len(said), 2)                                         # only the two FAILs are reported
+        self.assertIn("spa audio", said[0]); self.assertIn("needs review:", said[0])
+        self.assertEqual(sorted(tvs["handled"]), ["eid:1", "eid:2", "eid:3"])
+
+    def test_tv_core_still_alerts_when_there_is_no_usable_audio(self):
+        said = []
+        class TV:
+            THIS_SHOW_MSG = "STOP"
+            CURRENT_SHOW = CURRENT_VIDEO = None
+            def find_episode_by_id(self, eid):
+                return {"show": "X", "title": "X S01E01", "video": "/v.mkv", "video_c": "/v.mkv", "sub": "/s", "sub_c": "/s", "lang": "en", "hist": (None,) * 5}
+            def guard(self): pass
+            def measure_one(self, a, b): raise AssertionError("must not be measured")
+        probe = json.dumps({"streams": [{"tags": {"language": "jpn", "title": "Commentary"}}]})
+        saved = (enf.probe_audio, enf.say)
+        enf.probe_audio, enf.say = (lambda v: probe), (lambda msg, quiet: said.append(msg))
+        try:
+            tvs = enf.new_tv_state(0)
+            measured, replaced = enf.tv_core({}, "backlog_tv", tvs, TV(), [{"eid": 1, "path": None, "fp": None, "key": "eid:1"}], False, 40, 2, 40, 600)
+        finally:
+            enf.probe_audio, enf.say = saved
+        self.assertEqual(measured, 0)
+        self.assertEqual(len(said), 1); self.assertIn("Not measured", said[0])
+
     def test_never_touch_list(self):
         import tempfile
         f = os.path.join(tempfile.mkdtemp(), "skip.txt")

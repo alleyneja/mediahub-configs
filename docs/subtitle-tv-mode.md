@@ -186,3 +186,11 @@ The 15-minute wrapper only looked at NEW downloads; the existing library was onl
 - A single stubborn title could hold the shared lock for most of an hour (20 min of regular candidates plus whisperai, and a tick could chain two such titles), which blocked every other tick and a requested one-off run. Backlog work now gives regular candidates 12 minutes (`BL_HUNT_S`); new downloads keep 20. A title that runs out of time goes to whisperai, then "unresolved" as before.
 - Not done yet, and a bigger change: a second lane (a separate lock and state for new downloads) so backlog work can never delay new downloads at all.
 - `--spot` now waits for the shared lock so a running tick cannot overwrite a recorded verdict.
+
+## 2026-12-27: shows with no English audio are measured against their own audio (#115)
+- Until now a TV episode with no English audio track (the Spanish telenovelas) was skipped with "no English, non-commentary audio track to measure against", so the English subtitles on those shows (our own SubGen/Bazarr translations) were never timing-checked, and the same line was posted once a week per episode.
+- The measurer (ffsubsync) lines subtitle cues up with where speech occurs, so the language of the audio does not matter. Checked on *Daughter from Another Mother* S01E01-02 (Spanish audio, English subtitles): offsets of about 0.0-0.1 s, PASS.
+- `foreign_audio()` in `subtitle-enforce.py` returns the language of the first non-commentary track that names a language other than English. When there is no English track but there is one of those, `tv_core` measures the episode against it (`measure_tv.py` now falls back to the first non-commentary track instead of track 0).
+- **Report only for these shows:** a FAIL posts "needs review ... (spa audio)" and is never replaced, because the replace tool would just ask for another translation of the same audio. PASS is silent.
+- Movies are unchanged (a foreign film with no English track is still "needs review").
+- Episodes already marked handled by the old "not measured" path stay handled until their entry is removed from the TV state.

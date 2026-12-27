@@ -96,6 +96,24 @@ def audio_ok(probe_json):
     return False, "no English, non-commentary audio track to measure against"
 
 
+def foreign_audio(probe_json):
+    """Language code of the file's main audio when there is no English track to measure against, else None.
+    "Main" = the first non-commentary track that names a language other than English (spa for the telenovelas).
+    The measurer (ffsubsync) lines subtitle cues up with where speech occurs, so it works on any language;
+    #115: these shows were skipped with "no English audio track" and their translated English subs never checked."""
+    try:
+        streams = json.loads(probe_json).get("streams", [])
+    except ValueError:
+        return None
+    for x in streams:
+        t = {k.lower(): str(v) for k, v in (x.get("tags") or {}).items()}
+        lang = t.get("language", "").lower()
+        if "comment" in t.get("title", "").lower() or lang in ("", "und", "eng", "en"):
+            continue
+        return lang
+    return None
+
+
 def plan_work(rows, state, since_ts):
     """Rows the gate produced since go-live that have not been handled yet, as (action, row), in order."""
     handled = set(state.get("handled", []))
@@ -551,10 +569,14 @@ def tv_core(st, slot, tvs, tv, work, dry, cap_measure, cap_replace, daily_cap, b
             if str(e).startswith(tv.THIS_SHOW_MSG):
                 blocked.add(_norm(m["show"])); log(f"TV: {m['show']} is being watched; its episodes stay queued this pass"); continue
             log(f"TV: {str(e)[:100]}; TV work stops for this pass"); break
-        ok, note = audio_ok(probe_audio(m["video"]))
+        probe = probe_audio(m["video"])
+        ok, note = audio_ok(probe)
+        foreign = None
         if not ok:
-            say(f"**Subtitle check (TV), needs review:** {m['title']}: {note}. Not measured, not replaced.", dry)
-            tvs["handled"].append(key); continue
+            foreign = foreign_audio(probe)       # a show in another language: measure against its own audio (#115)
+            if foreign is None:
+                say(f"**Subtitle check (TV), needs review:** {m['title']}: {note}. Not measured, not replaced.", dry)
+                tvs["handled"].append(key); continue
         measured += 1
         try:
             rec, state, why = tv.measure_one(m["sub_c"], m["video_c"])
@@ -565,6 +587,11 @@ def tv_core(st, slot, tvs, tv, work, dry, cap_measure, cap_replace, daily_cap, b
         action = classify_tv(state, why)
         log(f"TV: {m['title']}: {state} {why[:2]} -> {action}")
         if action == "ignore":
+            tvs["handled"].append(key); continue
+        if foreign:
+            # Report only: the English subtitle on a foreign-audio show is our own translation (SubGen/Bazarr), and the replace tool would
+            # just ask for another translation of the same audio, so a FAIL here is something for a person to look at.
+            say(f"**Subtitle check (TV, {foreign} audio), needs review:** {m['title']}: the English subtitle does not line up with the {foreign} audio ({why[0] if why else state}). Not replaced.", dry)
             tvs["handled"].append(key); continue
         if action == "review-coverage":
             say(f"**Subtitle check (TV), needs review:** {m['title']}: the only problem is where the last cue ends ({why[0]}). Not replaced automatically.", dry)

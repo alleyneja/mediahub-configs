@@ -24,6 +24,10 @@ def pick_audio(video):
     for i,x in enumerate(st):
         t={k.lower():str(v) for k,v in (x.get('tags') or {}).items()}
         if t.get('language','').lower() in ('eng','en') and 'comment' not in t.get('title','').lower(): return i
+    # No English track (a Spanish telenovela, say, #115): the file's main audio, i.e. the first track that is not a commentary.
+    # ffsubsync matches subtitle timing to where speech occurs, so the language of the audio does not matter.
+    for i,x in enumerate(st):
+        if 'comment' not in str((x.get('tags') or {}).get('title','')).lower(): return i
     return 0
 def video_job(args):
     video,jobs,outp=args
