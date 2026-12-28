@@ -24,6 +24,9 @@ services:
       - NVIDIA_DRIVER_CAPABILITIES=compute,utility
       - OLLAMA_KEEP_ALIVE=2m
       - OLLAMA_MAX_LOADED_MODELS=1
+      # openGym's Coach prompts run 7-10k+ tokens; Ollama's default window rejects them with
+      # "prompt is longer than the context length" when called through /v1 (found in testing).
+      - OLLAMA_CONTEXT_LENGTH=16384
       - OLLAMA_HOST=0.0.0.0:11434
       - TZ=America/Chicago
     volumes:
