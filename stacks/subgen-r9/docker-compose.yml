@@ -71,7 +71,7 @@
 # on the same episodes -- turbo is known to be weaker at translation).
 services:
   subgen:
-    image: mccloud/subgen:2026.07.3
+    image: mccloud/subgen:2026.12.19
     container_name: subgen
     labels:
       # Manual WUD update button (stacks/wud-r9/docker-compose.yml, #113)

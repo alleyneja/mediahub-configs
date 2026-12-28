@@ -3,7 +3,7 @@
 # Listens only on r9's Tailscale address, like production's names (all AdGuard rewrites answer a tailnet IP).
 services:
   caddy-r9:
-    image: caddy:2
+    image: caddy:2.11.9
     container_name: caddy-r9
     labels:
       - wud.tag.include=^2(\.\d+)*$$
