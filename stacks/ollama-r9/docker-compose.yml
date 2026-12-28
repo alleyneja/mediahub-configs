@@ -9,6 +9,11 @@
 # minutes after the last request so it only holds memory while someone is using the Coach, and
 # OLLAMA_MAX_LOADED_MODELS=1 stops two models being resident at once.
 #
+# THINKING-OFF SHIM (ollama-shim, port 11435): point openGym's Coach at the shim, not at Ollama.
+# gemma4 "thinks" before answering and openGym has no way to turn that off, so most Coach jobs ran
+# out of reply space (22-job test: ~4 passed with thinking, 22 passed without). The shim adds
+# reasoning_effort=none to chat requests and passes everything else through (shim/shim.py).
+#
 # Trial plan: gemma4:12b first, then qwen4:35b-a3b as the second test to see whether it beats the
 # 12B enough to justify the memory juggling. Models live in /srv/docker/ollama (not in git).
 services:
@@ -33,4 +38,22 @@ services:
       - /srv/docker/ollama:/root/.ollama
     ports:
       - "100.121.244.45:11434:11434"
+    restart: unless-stopped
+
+  # See THINKING-OFF SHIM above. Stdlib Python, no dependencies; Tailscale-only like Ollama.
+  ollama-shim:
+    image: python:3.13-alpine
+    container_name: ollama-shim
+    labels:
+      - wud.trigger.include=dockercompose.ollama
+    command: ["python", "-u", "/app/shim.py"]
+    environment:
+      - UPSTREAM=http://ollama:11434
+      - PORT=11435
+    volumes:
+      - ./shim:/app:ro
+    ports:
+      - "100.121.244.45:11435:11435"
+    depends_on:
+      - ollama
     restart: unless-stopped
