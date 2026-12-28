@@ -51,3 +51,14 @@ wud-r9.lan {
 	tls internal
 	reverse_proxy wud:3000
 }
+
+# FreeLingo (AI language tutor trial, stacks/freelingo-r9, #127). Voice conversation needs HTTPS for the microphone and
+# WebSocket routing: /ws/* goes straight to the backend, everything else to the frontend (Next.js does not forward upgrades).
+freelingo.lan {
+	tls internal
+	log
+	handle /ws/* {
+		reverse_proxy freelingo-backend:8000
+	}
+	reverse_proxy freelingo-frontend:3000
+}

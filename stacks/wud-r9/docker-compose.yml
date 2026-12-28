@@ -68,6 +68,11 @@ services:
       WUD_TRIGGER_DOCKERCOMPOSE_OLLAMA_AUTO: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_OLLAMA_INCLUDEBYDEFAULT: "false"
       WUD_TRIGGER_DOCKERCOMPOSE_OLLAMA_BACKUP: "true"
+      # freelingo (2026-12-28): AI language tutor trial. FreeLingo images only have :latest, so this button re-pulls them.
+      WUD_TRIGGER_DOCKERCOMPOSE_FREELINGO_FILE: /home/jay/mediahub-configs/stacks/freelingo-r9/docker-compose.yml
+      WUD_TRIGGER_DOCKERCOMPOSE_FREELINGO_AUTO: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_FREELINGO_INCLUDEBYDEFAULT: "false"
+      WUD_TRIGGER_DOCKERCOMPOSE_FREELINGO_BACKUP: "true"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # Whole stack directories at their real host path, so edits and .back files land on the host.
@@ -82,6 +87,7 @@ services:
       - /home/jay/mediahub-configs/stacks/subgen-r9:/home/jay/mediahub-configs/stacks/subgen-r9
       - /home/jay/mediahub-configs/stacks/tdarr-r9:/home/jay/mediahub-configs/stacks/tdarr-r9
       - /home/jay/mediahub-configs/stacks/ollama-r9:/home/jay/mediahub-configs/stacks/ollama-r9
+      - /home/jay/mediahub-configs/stacks/freelingo-r9:/home/jay/mediahub-configs/stacks/freelingo-r9
       - /srv/docker/wud:/store
     ports:
       - "100.121.244.45:3010:3000"   # tailnet only: caddy and Homepage on production reach it here

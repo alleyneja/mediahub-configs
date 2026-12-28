@@ -1,0 +1,144 @@
+# FreeLingo (self-hosted AI language tutor, https://github.com/ArtCC/freelingo, AGPL-3.0) on mediahub-r9.
+# TRIAL started 2026-12-28 (issue linked in README of the issue tracker: see #127). Spanish + Japanese first.
+#
+# Adapted from upstream's docker-compose.yml (upstream is the reference; compare before upgrading):
+#  - No published ports. Caddy (stacks/caddy-r9) serves https://freelingo.lan over the r9_internal network:
+#    /ws/* -> backend:8000 (voice conversation WebSocket), everything else -> frontend:3000. HTTPS is required
+#    for the browser microphone.
+#  - LLM = Ollama via the thinking-off shim (stacks/ollama-r9, port 11435) so the 12B model answers instead of
+#    "thinking" until the reply budget runs out (see ollama-r9/docker-compose.yml).
+#  - Speech is local: Kokoro (TTS) and faster-whisper (STT), both on the GPU. Whisper unloads its model after
+#    MODEL_IDLE_TIMEOUT seconds so it does not hold VRAM next to Ollama/Plex/Subgen. Kokoro stays resident (~1-2 GB).
+#  - Images: upstream publishes only :latest for the FreeLingo images, so those float (digest recorded below,
+#    pull_policy "missing" so nothing changes unless the WUD button / `docker compose pull` is used). Kokoro and
+#    Whisper are pinned to release tags.
+#  - Secrets live in the git-ignored .env next to this file (.env.example lists the names).
+#
+# Digests at deploy time: filled in by the commit message / README note, see git log for this file.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: freelingo-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ${DATA_PATH}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: freelingo-redis
+    restart: unless-stopped
+    command: redis-server --requirepass ${REDIS_PASSWORD}
+    volumes:
+      - ${DATA_PATH}/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "--pass", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: ghcr.io/artcc/freelingo-backend:latest
+    pull_policy: missing
+    container_name: freelingo-backend
+    labels:
+      - wud.trigger.include=dockercompose.freelingo
+    restart: unless-stopped
+    command: >
+      sh -c "cd /tmp && PYTHONPATH=/app alembic -c /app/alembic.ini upgrade head && cd /app && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-2}"
+    volumes:
+      - ${DATA_PATH}/avatars:/app/avatars
+      - ${DATA_PATH}/audio:${AUDIO_STORAGE_PATH:-/data/audio}
+      - ${DATA_PATH}/tts_previews:/app/tts_previews
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      SECRET_KEY: ${SECRET_KEY}
+      COOKIE_SECURE: "true"
+      CORS_ORIGINS: '["https://freelingo.lan"]'
+      APP_BASE_URL: https://freelingo.lan
+      AUDIO_STORAGE_PATH: ${AUDIO_STORAGE_PATH:-/data/audio}
+      LLM_PROVIDER: ollama
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL}
+      OLLAMA_MODEL: ${OLLAMA_MODEL}
+      EXERCISE_GENERATION_TIMEOUT_SECONDS: "600"
+      TTS_PROVIDER: local
+      TTS_BASE_URL: http://kokoro:8880
+      TTS_VOICE: ${TTS_VOICE}
+      STT_PROVIDER: local
+      STT_BASE_URL: http://whisper:9000
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      FIRST_USER_IS_ADMIN: "true"
+      AVAILABLE_TARGET_LANGUAGES: '["es-ES","ja-JP"]'
+      EMAIL_ENABLED: "false"
+      STRIPE_ENABLED: "false"
+      REVENUECAT_ENABLED: "false"
+      LOG_LEVEL: INFO
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - default
+      - r9_internal
+
+  frontend:
+    image: ghcr.io/artcc/freelingo-frontend:latest
+    pull_policy: missing
+    container_name: freelingo-frontend
+    labels:
+      - wud.trigger.include=dockercompose.freelingo
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: http://backend:8000
+    depends_on:
+      - backend
+    networks:
+      - default
+      - r9_internal
+
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.11.0-cu128
+    container_name: freelingo-kokoro
+    restart: unless-stopped
+    environment:
+      - PYTHONUNBUFFERED=1
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  whisper:
+    image: onerahmet/openai-whisper-asr-webservice:v2.0.1-gpu
+    container_name: freelingo-whisper
+    restart: unless-stopped
+    environment:
+      - ASR_MODEL=${STT_MODEL:-large-v3-turbo}
+      - ASR_ENGINE=faster_whisper
+      - MODEL_IDLE_TIMEOUT=${STT_IDLE_SECONDS:-120}
+    volumes:
+      - ${DATA_PATH}/whisper-cache:/root/.cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+networks:
+  r9_internal:
+    external: true
