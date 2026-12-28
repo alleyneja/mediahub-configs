@@ -1,0 +1,33 @@
+# Ollama (local LLM server) on mediahub-r9's GPU. Added 2026-12-27 as a TRIAL so openGym's AI Coach
+# can run at home with no per-use cost and no workout data leaving the house (openGym lives on
+# production; only the GPU-bound model server runs on r9, same split as SubGen / Immich ML).
+#
+# Reachable only on r9's Tailscale address (the Ollama API has no authentication), like SubGen.
+#
+# GPU sharing: r9's 5070 Ti has 16 GB shared with Plex transcodes, SubGen (large-v3, unloads after
+# 30 s idle), Tdarr, Immich ML and Sunshine. OLLAMA_KEEP_ALIVE=2m releases the model from VRAM two
+# minutes after the last request so it only holds memory while someone is using the Coach, and
+# OLLAMA_MAX_LOADED_MODELS=1 stops two models being resident at once.
+#
+# Trial plan: gemma4:12b first, then qwen4:35b-a3b as the second test to see whether it beats the
+# 12B enough to justify the memory juggling. Models live in /srv/docker/ollama (not in git).
+services:
+  ollama:
+    image: ollama/ollama:0.40.26
+    container_name: ollama
+    labels:
+      # Manual WUD update button (stacks/wud-r9/docker-compose.yml, #113)
+      - wud.trigger.include=dockercompose.ollama
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - OLLAMA_KEEP_ALIVE=2m
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_HOST=0.0.0.0:11434
+      - TZ=America/Chicago
+    volumes:
+      - /srv/docker/ollama:/root/.ollama
+    ports:
+      - "100.121.244.45:11434:11434"
+    restart: unless-stopped
