@@ -1,0 +1,147 @@
+# Wardrowbe (self-hosted wardrobe catalogue + outfit suggestions, https://github.com/Anyesh/wardrowbe, MIT) on mediahub-r9.
+# TRIAL started 2026-12-28 (mediahub-issues #124). https://wardrowbe.lan
+#
+# Adapted from upstream's docker-compose.yml (upstream is the reference; compare before upgrading).
+# LOOKS WRONG BUT IS DELIBERATE:
+#  - BACKEND_URL is http://wardrowbe-backend:8000, not http://backend:8000. The frontend also sits on r9_internal,
+#    where FreeLingo already owns the name "backend". Only the frontend joins r9_internal, for the same reason.
+#  - The backend runs "alembic upgrade head" before starting. Upstream expects it by hand after every update;
+#    doing it here means a WUD update cannot leave the database behind.
+#  - No published ports. Caddy (stacks/caddy-r9) is the only way in, so TRUSTED_PROXY_COUNT=1.
+#  - Sign-in is Authentik only (stacks/authentik/blueprints/wardrowbe.yaml). Upstream's default "dev login" asks
+#    for no password, so never set DEBUG=true with OIDC removed.
+#  - AI is r9's Ollama (stacks/ollama-r9), reached on r9's Tailscale address. The thinking-off shim is not needed:
+#    Wardrowbe sends reasoning_effort=none itself.
+#  - Releases are pinned in the "<version>-backend" tag form so WUD can compare versions. Backend, worker,
+#    image-worker and frontend MUST be on the same version: click all four in WUD.
+#
+# Data: /srv/docker/wardrowbe (photos in uploads/, Postgres in postgres/). Backed up by scripts/rebuild-collect.py.
+# Secrets: git-ignored .env next to this file (.env.example lists the names).
+x-backend-env: &backend-env
+  PUID: "1000"
+  PGID: "1000"
+  TZ: America/Chicago
+  DATABASE_URL: postgresql+asyncpg://wardrobe:${POSTGRES_PASSWORD}@postgres:5432/wardrobe
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: ${SECRET_KEY}
+  STORAGE_PATH: /data/wardrobe
+  APP_URL: https://wardrowbe.lan
+  AI_BASE_URL: http://100.121.244.45:11434/v1
+  AI_API_KEY: not-needed
+  AI_VISION_MODEL: ${AI_VISION_MODEL}
+  AI_TEXT_MODEL: ${AI_TEXT_MODEL}
+  AI_TIMEOUT: "300"
+  AI_REASONING_EFFORT: none
+
+x-backend: &backend
+  image: ghcr.io/anyesh/wardrowbe:1.16.0-backend
+  restart: unless-stopped
+  labels:
+    - wud.tag.include=^\d+\.\d+\.\d+-backend$$
+    - wud.trigger.include=dockercompose.wardrowbe
+  volumes:
+    - /srv/docker/wardrowbe/uploads:/data/wardrobe
+    - /srv/docker/wardrowbe/rembg:/opt/rembg/models
+    - /srv/docker/wardrowbe/certs:/certs:ro
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: wardrowbe-postgres
+    restart: unless-stopped
+    labels:
+      - wud.tag.include=^15(\.\d+)*-alpine$$   # a Postgres major upgrade is a planned migration, never a click
+    environment:
+      POSTGRES_USER: wardrobe
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: wardrobe
+    volumes:
+      - /srv/docker/wardrowbe/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wardrobe"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: wardrowbe-redis
+    restart: unless-stopped
+    labels:
+      - wud.tag.include=^7(\.\d+)*-alpine$$
+    volumes:
+      - /srv/docker/wardrowbe/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    <<: *backend
+    container_name: wardrowbe-backend
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    environment:
+      <<: *backend-env
+      OIDC_ISSUER_URL: https://auth.lan/application/o/wardrowbe/
+      OIDC_CLIENT_ID: wardrowbe
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      OIDC_CA_BUNDLE: /certs/caddy-root.crt
+      TRUSTED_PROXY_COUNT: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+  worker:
+    <<: *backend
+    container_name: wardrowbe-worker
+    command: ["arq", "app.workers.worker.WorkerSettings"]
+    environment: *backend-env
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  image-worker:
+    <<: *backend
+    container_name: wardrowbe-image-worker
+    command: ["arq", "app.workers.image_worker.ImageWorkerSettings"]
+    environment: *backend-env
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  frontend:
+    image: ghcr.io/anyesh/wardrowbe:1.16.0-frontend
+    container_name: wardrowbe-frontend
+    restart: unless-stopped
+    labels:
+      - wud.tag.include=^\d+\.\d+\.\d+-frontend$$
+      - wud.trigger.include=dockercompose.wardrowbe
+    environment:
+      TZ: America/Chicago
+      BACKEND_URL: http://wardrowbe-backend:8000
+      NEXTAUTH_URL: https://wardrowbe.lan
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      OIDC_ISSUER_URL: https://auth.lan/application/o/wardrowbe/
+      OIDC_CLIENT_ID: wardrowbe
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      NODE_EXTRA_CA_CERTS: /certs/caddy-root.crt
+    volumes:
+      - /srv/docker/wardrowbe/certs:/certs:ro
+    depends_on:
+      - backend
+    networks:
+      - default
+      - r9_internal
+
+networks:
+  r9_internal:
+    external: true

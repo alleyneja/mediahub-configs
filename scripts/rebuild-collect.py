@@ -76,7 +76,7 @@ HOSTS = {
     "r9": {
         "need": ["/etc/pterodactyl", "/srv/pterodactyl"],
         "extra": [
-            HOME + "/*.sh", D + "/caddy-r9", HOME + "/.config/sunshine", HOME + "/ES-DE/settings",
+            HOME + "/*.sh", D + "/caddy-r9", D + "/wardrowbe/uploads", HOME + "/.config/sunshine", HOME + "/ES-DE/settings",
             HOME + "/ES-DE/custom_systems", HOME + "/ES-DE/gamelists", HOME + "/.config/rpcs3/*.yml",
             HOME + "/.config/retroarch/*.cfg", HOME + "/.config/dolphin-emu", HOME + "/.config/Ryujinx/*.json",
         ],
@@ -86,7 +86,9 @@ HOSTS = {
             D + "/tautulli/backups/tautulli.backup-*.zip", D + "/tautulli/backups/config.backup-*.zip",
         ],
         "sqlite": [],
-        "commands": {},
+        "commands": {
+            "dumps/wardrowbe.sql": ["docker", "exec", "wardrowbe-postgres", "pg_dumpall", "-U", "wardrobe"],
+        },
         "need_file": [D + "/plex/Library/Application Support/Plex Media Server/Preferences.xml"],
     },
     "x51": {
