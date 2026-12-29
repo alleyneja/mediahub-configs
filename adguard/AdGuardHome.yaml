@@ -396,6 +396,9 @@ filtering:
     - domain: freelingo.lan
       answer: R9_IP_PLACEHOLDER
       enabled: true
+    - domain: wardrowbe.lan
+      answer: R9_IP_PLACEHOLDER
+      enabled: true
     - domain: gym.lan
       answer: SERVER_IP_PLACEHOLDER
       enabled: true

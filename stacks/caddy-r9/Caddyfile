@@ -62,3 +62,10 @@ freelingo.lan {
 	}
 	reverse_proxy freelingo-frontend:3000
 }
+
+# Wardrowbe (wardrobe catalogue trial, stacks/wardrowbe-r9, #124). Only the frontend is proxied; it forwards /api itself.
+wardrowbe.lan {
+	tls internal
+	log
+	reverse_proxy wardrowbe-frontend:3000
+}
