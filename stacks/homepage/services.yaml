@@ -267,3 +267,7 @@
         href: https://gym.lan
         description: Gym & body-weight tracker
         icon: mdi-dumbbell
+    - FreeLingo:
+        href: https://freelingo.lan
+        description: AI language tutor, Spanish & Japanese (trial)
+        icon: mdi-translate
