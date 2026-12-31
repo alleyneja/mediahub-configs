@@ -31,20 +31,12 @@
   ],
   "needs_review": [],
   "new_artists": {
-    "La Divina Pastora": {
-      "sort_name": "Divina Pastora, La",
-      "disambiguation": "Trinidad parang"
-    },
     "Los Alumnos de San Juan": {
       "sort_name": "Alumnos de San Juan, Los",
       "disambiguation": "Trinidad parang"
     },
     "Les Colores de Navidad": {
       "sort_name": "Colores de Navidad, Les",
-      "disambiguation": "Trinidad parang"
-    },
-    "Rebuscar": {
-      "sort_name": "Rebuscar",
       "disambiguation": "Trinidad parang"
     },
     "Los Parranderos de UWI": {
@@ -102,7 +94,8 @@
       "length_ms": 301567,
       "artist_credits": [
         {
-          "name": "La Divina Pastora"
+          "name": "La Divina Pastora",
+          "mbid": "b8eb20db-8c00-4814-af83-43f066cb3bc4"
         }
       ]
     },
@@ -132,7 +125,8 @@
       "length_ms": 207202,
       "artist_credits": [
         {
-          "name": "Rebuscar"
+          "name": "Rebuscar",
+          "mbid": "6c58fcae-7c1f-4423-a3ea-fbcba0ca6cc9"
         }
       ]
     },
@@ -283,8 +277,8 @@
     "05748766-91dc-4f72-9c64-365f33ac71e1"
   ],
   "check": {
-    "result": "possible-duplicate",
-    "time": "2026-12-31T23:53:50.557658+00:00",
-    "hash": "0fee167399b3d771fa998818dfce9bd6bf0ffc72af8a6c7171804f956166826e"
+    "result": "clear",
+    "time": "2026-12-31T23:56:05.006189+00:00",
+    "hash": "bcdd0094c61e7e638a28bd6476f2650e55dd929416bff7dea999eb4c85a98beb"
   }
 }
