@@ -1,6 +1,6 @@
 # FreeLingo with Authentik sign-in (our build)
 
-Upstream FreeLingo has no single sign-on, so r9 runs our own images: v1.16.0 plus OpenID Connect.
+Upstream FreeLingo has no single sign-on, so r9 runs our own images: v1.19.0 plus OpenID Connect.
 Source: `~/freelingo-fork` on i7, branch `authentik-sso`. Added 2026-12-31 (#127).
 
 ## Rebuild
@@ -25,3 +25,9 @@ The `admin` account keeps its dummy email and password on purpose (Jay, 2026-12-
 `OIDC_LINK_BY_EMAIL` only matters for password accounts that share an Authentik email.
 `ALLOW_REGISTRATION=false` (in r9's `.env`) since 2026-12-31: with open sign-up someone could register
 another person's email first and be linked to their sign-in.
+
+## History
+- 2026-12-31: upstream declined the proposal for now (ArtCC/freelingo#500), so this build stays.
+- 2026-12-31: rebased from v1.16.0 to v1.19.0 (only `.env.example` conflicted, no new migrations).
+  Previous images `freelingo-{backend,frontend}:sso-1.16.0` are kept on r9: put that tag back to roll back.
+  Database dump: `~/freelingo-backups/pre-1.19-20261231.sql.gz`.

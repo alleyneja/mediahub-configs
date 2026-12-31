@@ -46,9 +46,9 @@ services:
       retries: 5
 
   backend:
-    # OUR BUILD (v1.16.0 + Authentik sign-in), built on r9; do not switch back to upstream :latest
+    # OUR BUILD (v1.19.0 + Authentik sign-in), built on r9; do not switch back to upstream :latest
     # without following docs/freelingo-sso.md (the database has migration 0068).
-    image: freelingo-backend:sso-1.16.0
+    image: freelingo-backend:sso-1.19.0
     pull_policy: never
     container_name: freelingo-backend
     labels:
@@ -107,9 +107,9 @@ services:
       - r9_internal
 
   frontend:
-    # OUR BUILD (v1.16.0 + Authentik sign-in), built on r9; do not switch back to upstream :latest
+    # OUR BUILD (v1.19.0 + Authentik sign-in), built on r9; do not switch back to upstream :latest
     # without following docs/freelingo-sso.md (the database has migration 0068).
-    image: freelingo-frontend:sso-1.16.0
+    image: freelingo-frontend:sso-1.19.0
     pull_policy: never
     container_name: freelingo-frontend
     labels:
