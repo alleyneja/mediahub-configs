@@ -85,7 +85,7 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
       OIDC_PROVIDER_NAME: Authentik
       OIDC_CA_BUNDLE: /certs/caddy-root.crt
-      OIDC_AUTO_REGISTER: "false"  # turn on once the admin account is linked (docs/freelingo-sso.md)
+      OIDC_AUTO_REGISTER: "true"
       OIDC_LINK_BY_EMAIL: "true"
       AVAILABLE_TARGET_LANGUAGES: '["es-ES","ja-JP"]'
       EMAIL_ENABLED: "false"
