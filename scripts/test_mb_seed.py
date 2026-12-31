@@ -1,6 +1,7 @@
 """Tests for mb_seed.py. ffprobe is stubbed; no audio files or network needed."""
 import contextlib
 import copy
+import datetime
 import io
 import json
 import subprocess
@@ -33,8 +34,13 @@ def album(**changes):
     return {**copy.deepcopy(ALBUM), **changes}
 
 
-def checked(data, result="clear"):
-    return {**data, "check": {"result": result,
+def ago(**delta):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    return (now - datetime.timedelta(**delta)).isoformat()
+
+
+def checked(data, result="clear", **age):
+    return {**data, "check": {"result": result, "time": ago(**age),
                               "hash": mb_seed.album_hash(data)}}
 
 
@@ -361,8 +367,13 @@ class BlankCreditTest(unittest.TestCase):
         self.assertNotIn(("artist_credit.names.0.name", " "), fields)
 
 
-EMPTY = {"artist": {"artists": []}, "release-group": {"release-groups": []},
-         "release": {"releases": []}}
+def listing(entity, *items, count=None):
+    return {entity + "s": list(items),
+            "count": len(items) if count is None else count}
+
+
+EMPTY = {entity: listing(entity)
+         for entity in ("artist", "release-group", "release")}
 RG = "11111111-1111-1111-1111-111111111111"
 RELEASE = "22222222-2222-2222-2222-222222222222"
 KEY = "not-a-real-key"
@@ -427,7 +438,7 @@ class SearchTest(Net):
                 self.assertEqual(len(self.requests), 3)
 
     def test_recovers_on_retry(self):
-        replies = [http_error(503), {"releases": [{"title": "A"}]}]
+        replies = [http_error(503), listing("release", {"title": "A"})]
         self.reply = lambda url: replies.pop(0)
         self.assertEqual(mb_seed.mb_search("release", "x"), [{"title": "A"}])
 
@@ -458,7 +469,7 @@ class SearchTest(Net):
 
 
 def found(entity, title, **extra):
-    return {entity + "s": [{"id": RG, "title": title, **extra}]}
+    return listing(entity, {"id": RG, "title": title, **extra})
 
 
 class CheckTest(Net):
@@ -499,8 +510,7 @@ class CheckTest(Net):
 
     def test_searches_the_main_title_and_escapes_quotes(self):
         mb_seed.check(album(title='A "B": Subtitle'))
-        self.assertEqual(self.searched("release-group"),
-                         ['releasegroup:"A \\"B\\""'])
+        self.assertEqual(self.searched("release"), ['release:"A \\"B\\""'])
 
     def test_various_artists_is_not_searched(self):
         for credit in ({"name": "Various Artists", "mbid": VA},
@@ -512,9 +522,9 @@ class CheckTest(Net):
                 self.assertEqual(self.searched("artist"), [])
 
     def test_existing_artist_without_mbid(self):
-        self.answers["artist"] = {"artists": [
-            {"id": RG, "name": "Other", "aliases": [
-                {"name": "la divina pastora"}]}]}
+        self.answers["artist"] = listing("artist", {
+            "id": RG, "name": "Other",
+            "aliases": [{"name": "la divina pastora"}]})
         self.assertEqual(mb_seed.check(album()), "possible-duplicate")
         self.assertIn(f"/artist/{RG}", self.output.getvalue())
         # Linking the artist by mbid settles it.
@@ -523,7 +533,8 @@ class CheckTest(Net):
         self.assertEqual(mb_seed.check(linked), "clear")
 
     def test_partial_artist_name_does_not_match(self):
-        self.answers["artist"] = {"artists": [{"id": RG, "name": "Pastora"}]}
+        self.answers["artist"] = listing("artist",
+                                         {"id": RG, "name": "Pastora"})
         self.assertEqual(mb_seed.check(album()), "clear")
 
     def test_any_failed_search_is_unknown(self):
@@ -569,7 +580,10 @@ class CheckCliTest(Net):
         self.assertRefused()
         mb_seed.main(["check", str(self.src)])
         stored = self.load()
-        self.assertEqual(stored.pop("check")["result"], "clear")
+        saved = stored.pop("check")
+        self.assertEqual(saved["result"], "clear")
+        self.assertLess(saved["time"], ago(seconds=-1))
+        self.assertGreater(saved["time"], ago(minutes=1))
         self.assertEqual(stored, ALBUM)
         self.page()
         self.assertTrue(self.out.exists())
@@ -588,8 +602,17 @@ class CheckCliTest(Net):
         for answer in (found("release", "Parang Lime"), {"error": "busy"}):
             with self.subTest(answer=answer):
                 self.answers["release"] = answer
-                mb_seed.main(["check", str(self.src)])
+                with self.assertRaises(SystemExit) as caught:
+                    mb_seed.main(["check", str(self.src)])
+                self.assertNotIn(caught.exception.code, (0, None))
                 self.assertRefused()
+        self.page("--force")
+        self.assertTrue(self.out.exists())
+
+    def test_old_check_refused_unless_forced(self):
+        self.src.write_text(json.dumps(checked(ALBUM, hours=25)),
+                            encoding="utf-8")
+        self.assertRefused()
         self.page("--force")
         self.assertTrue(self.out.exists())
 
@@ -602,6 +625,183 @@ class CheckCliTest(Net):
         self.src.write_text(json.dumps(album(check="clear")),
                             encoding="utf-8")
         self.assertRefused()
+
+
+class QueryTest(Net):
+    OWN = [{"name": "The Band", "mbid": RG, "join": " & "},
+           {"name": "Solo"}]
+
+    def test_queries_are_narrowed_by_artist(self):
+        mb_seed.check(album(title="Songs", artist_credits=self.OWN,
+                            tracks=[]))
+        scope = f'(arid:{RG} OR artist:"Solo")'
+        self.assertEqual(self.searched("release-group"),
+                         [f'releasegroup:"Songs" AND {scope}', scope])
+        self.assertEqual(self.searched("release"),
+                         [f'release:"Songs" AND {scope}'])
+        self.assertEqual(self.searched("artist"),
+                         ['artist:"Solo" OR alias:"Solo"'])
+
+    def test_various_artists_queries(self):
+        mb_seed.check(album(title="Don't Stop: Vol. 1", tracks=[]))
+        self.assertEqual(self.searched("release-group"),
+                         ['releasegroup:"Don\'t Stop"',
+                          f"releasegroup:(don stop) AND arid:{VA}"])
+        self.assertEqual(self.searched("release"), ['release:"Don\'t Stop"'])
+
+    def test_artist_listing_catches_what_the_title_search_missed(self):
+        def reply(url):
+            query = urllib.parse.unquote_plus(url)
+            if "release-group?" in url and "releasegroup:" not in query:
+                return found("release-group", "Dont Stop")
+            return self.answers[url.split("/ws/2/")[1].split("?")[0]]
+        self.reply = reply
+        self.assertEqual(mb_seed.check(album(
+            title="Don\u2019t Stop", artist_credits=[{"mbid": RG}],
+            tracks=[])), "possible-duplicate")
+
+    def test_looser_various_artists_query_can_find_a_match(self):
+        def reply(url):
+            if "releasegroup%3A%28" in url:
+                return listing("release-group",
+                               {"id": RG, "title": "Parang Lime!"}, count=900)
+            return self.answers[url.split("/ws/2/")[1].split("?")[0]]
+        self.reply = reply
+        self.assertEqual(mb_seed.check(album(tracks=[])),
+                         "possible-duplicate")
+
+    def test_barcode_hit_is_a_duplicate_whatever_its_title(self):
+        def reply(url):
+            if "barcode" in url:
+                return found("release", "Something Else")
+            return self.answers[url.split("/ws/2/")[1].split("?")[0]]
+        self.reply = reply
+        self.assertEqual(mb_seed.check(album(barcode="0 12345-67890 5")),
+                         "possible-duplicate")
+        self.assertIn("barcode:012345678905 OR barcode:0012345678905",
+                      self.searched("release"))
+
+    def test_barcode_query(self):
+        for barcode, query in (
+                ("5012345678900", "barcode:5012345678900"),
+                ("0012345678905",
+                 "barcode:0012345678905 OR barcode:012345678905")):
+            with self.subTest(barcode=barcode):
+                self.requests.clear()
+                self.assertEqual(mb_seed.check(album(barcode=barcode)),
+                                 "clear")
+                self.assertIn(query, self.searched("release"))
+
+    def test_failed_barcode_search_is_unknown(self):
+        def reply(url):
+            if "barcode" in url:
+                return http_error(503)
+            return self.answers[url.split("/ws/2/")[1].split("?")[0]]
+        self.reply = reply
+        self.assertEqual(mb_seed.check(album(barcode="5012345678900")),
+                         "unknown")
+
+    def test_barcode_without_digits_rejected(self):
+        with self.assertRaisesRegex(ValueError, "barcode"):
+            mb_seed.check(album(barcode="n/a"))
+
+    def test_leading_the_ignored_for_artists(self):
+        for ours, theirs in (("The Serenaders", "Serenaders"),
+                             ("Serenaders", "The Serenaders")):
+            with self.subTest(ours=ours):
+                self.requests.clear()
+                self.answers["artist"] = listing("artist",
+                                                 {"id": RG, "name": theirs})
+                result = mb_seed.check(album(tracks=[
+                    {"title": "T", "artist_credits": [{"name": ours}]}]))
+                self.assertEqual(result, "possible-duplicate")
+                self.assertEqual(self.searched("artist"),
+                                 ['artist:"Serenaders" OR alias:"Serenaders"'])
+
+    def test_unreadable_results_are_unknown(self):
+        for entity, item in (
+                ("release-group", None), ("release-group", "x"),
+                ("release-group", {"title": None}), ("release", {}),
+                ("artist", 5), ("artist", {"name": None}),
+                ("artist", {"name": "A", "aliases": ["x"]})):
+            with self.subTest(entity=entity, item=item):
+                self.answers = {**EMPTY, entity: listing(entity, item)}
+                self.assertEqual(mb_seed.check(album()), "unknown")
+
+    def test_odd_artist_credit_on_a_match_does_not_crash(self):
+        self.answers["release"] = found(
+            "release", "Parang Lime",
+            **{"artist-credit": [None, {"name": None}]})
+        self.assertEqual(mb_seed.check(album()), "possible-duplicate")
+
+
+class PagingTest(Net):
+    def pages(self, total, match_at=None):
+        def reply(url):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            entity = url.split("/ws/2/")[1].split("?")[0]
+            if entity != "release" or "barcode" in query["query"][0]:
+                return self.answers[entity]
+            offset = int(query.get("offset", ["0"])[0])
+            items = [{"id": RG, "title": "Parang Lime" if n == match_at
+                      else f"Other {n}"}
+                     for n in range(offset, min(total, offset + 100))]
+            return listing("release", *items, count=total)
+        self.reply = reply
+
+    def offsets(self):
+        return [urllib.parse.parse_qs(urllib.parse.urlsplit(
+            r.full_url).query).get("offset", ["0"])[0]
+            for r in self.requests if "/ws/2/release?" in r.full_url]
+
+    def test_reads_further_pages(self):
+        self.pages(250, match_at=230)
+        self.assertEqual(mb_seed.check(album()), "possible-duplicate")
+        self.assertEqual(self.offsets(), ["0", "100", "200"])
+        self.assertNotIn("truncated", self.output.getvalue())
+
+    def test_everything_read_and_nothing_matched_is_clear(self):
+        self.pages(150)
+        self.assertEqual(mb_seed.check(album()), "clear")
+
+    def test_too_many_results_is_unknown(self):
+        self.pages(10000)
+        self.assertEqual(mb_seed.check(album()), "unknown")
+        self.assertEqual(len(self.offsets()), mb_seed.MAX_PAGES)
+        self.assertIn("truncated", self.output.getvalue())
+
+    def test_truncated_matches_are_said_to_be_truncated(self):
+        self.pages(10000, match_at=3)
+        self.assertEqual(mb_seed.check(album()), "possible-duplicate")
+        self.assertIn("truncated", self.output.getvalue())
+
+    def test_count_missing_is_unknown(self):
+        self.answers["release"] = {"releases": []}
+        self.assertEqual(mb_seed.check(album()), "unknown")
+
+    def test_later_page_failing_is_unknown(self):
+        self.pages(250)
+        first = self.reply
+        self.reply = lambda url: (http_error(503) if "offset=100" in url
+                                  else first(url))
+        self.assertEqual(mb_seed.check(album()), "unknown")
+
+
+class ExpiryTest(unittest.TestCase):
+    def test_clear_expires_after_a_day(self):
+        mb_seed.require_clear_check(checked(ALBUM, hours=23))
+        for age in ({"hours": 25}, {"days": 400}, {"hours": -2}):
+            with self.subTest(age=age), \
+                    self.assertRaisesRegex(ValueError, "check"):
+                mb_seed.require_clear_check(checked(ALBUM, **age))
+
+    def test_missing_or_bad_time_refused(self):
+        for when in (None, "", "yesterday", 5, "2026-12-31T00:00:00"):
+            stored = checked(ALBUM)
+            stored["check"]["time"] = when
+            with self.subTest(when=when), \
+                    self.assertRaisesRegex(ValueError, "check"):
+                mb_seed.require_clear_check(stored)
 
 
 class StatusTest(Net):

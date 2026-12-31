@@ -7,13 +7,15 @@
   mb_seed.py page album.json -o page.html a person opens this, checks and submits
   mb_seed.py status RELEASE_MBID          does MusicBrainz / Lidarr have it yet?
 
-"page" refuses unless "check" found nothing and album.json is unchanged since,
-or --force is given after a person has looked at the matches.
+"check" exits non-zero unless it is clear. "page" refuses unless "check" was
+clear in the last 24 hours and album.json is unchanged since, or --force is
+given after a person has looked at the matches.
 
 The data becomes public, so unknown fields are omitted, never guessed.
 Field names: https://musicbrainz.org/doc/Development/Seeding/Release_Editor
 """
 import argparse
+import datetime
 import hashlib
 import html
 import http.client
@@ -35,6 +37,9 @@ USER_AGENT = ("mediahub-mb-seed/0.1 "
               "(https://github.com/alleyneja/mediahub-configs)")
 MB_INTERVAL = 1.0  # MusicBrainz allows one request a second
 TRIES = 3
+PAGE_SIZE = 100
+MAX_PAGES = 5  # per search; more results than this count as not looked at
+CHECK_MAX_AGE = datetime.timedelta(hours=24)
 LIDARR_CONTAINER = "lidarr"
 LIDARR_API = "http://127.0.0.1:8686/api/v1/"
 FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException)
@@ -317,17 +322,44 @@ def back_off(attempt):
         time.sleep(2 ** attempt)
 
 
-def mb_search(entity, query):
-    """Search results, or None if unknown (busy or failed every try)."""
+class Results(list):
+    """Search results. truncated: MusicBrainz has more than were read."""
+
+    truncated = False
+
+
+def mb_page(entity, query, offset):
+    """(results, total count), or None if busy or failed every try."""
+    params = {"query": query, "limit": PAGE_SIZE}
+    if offset:
+        params["offset"] = offset
     for attempt in range(TRIES):
         back_off(attempt)
         try:
-            found = mb_get(entity, {"query": query, "limit": 100})[entity + "s"]
-            if isinstance(found, list):
-                return found
+            data = mb_get(entity, params)
+            found, count = data[entity + "s"], data["count"]
+            if isinstance(found, list) and isinstance(count, int):
+                return found, count
         except (*FETCH_ERRORS, KeyError):
             pass
     return None
+
+
+def mb_search(entity, query, pages=MAX_PAGES):
+    """Up to "pages" pages of results, or None if unknown."""
+    results, count = Results(), 0
+    for _ in range(pages):
+        page = mb_page(entity, query, len(results))
+        if page is None:
+            if not count:
+                return None
+            break
+        found, count = page
+        results.extend(found)
+        if not found or len(results) >= count:
+            break
+    results.truncated = len(results) < count
+    return results
 
 
 def normalise(text):
@@ -355,6 +387,16 @@ def phrase(text):
     return f'"{escaped}"'
 
 
+def artist_key(name):
+    """For comparing artists: "The Band" and "Band" are the same."""
+    return normalise(name).removeprefix("the ")
+
+
+def is_various(credit):
+    return (credit.get("mbid") == VARIOUS_MBID
+            or normalise(credit.get("name") or "") == normalise(VARIOUS))
+
+
 def unlinked_artists(album):
     """Names credited without an mbid, each once. Validates the credits."""
     groups = [("release", album.get("artist_credits") or [])]
@@ -369,9 +411,115 @@ def unlinked_artists(album):
         for credit in credits:
             name = (credit.get("name") or "").strip()
             if (name and not (credit.get("mbid") or "").strip()
-                    and normalise(name) != normalise(VARIOUS)):
-                names.setdefault(normalise(name), name)
+                    and not is_various(credit)):
+                names.setdefault(artist_key(name), name)
     return names
+
+
+def artist_scope(credits):
+    """A query clause for the release artists, or None (e.g. Various)."""
+    clauses = []
+    for credit in credits:
+        if is_various(credit):
+            continue
+        mbid = (credit.get("mbid") or "").strip()
+        clauses.append(f"arid:{uuid.UUID(mbid)}" if mbid else
+                       f"artist:{phrase(credit['name'].strip())}")
+    return f"({' OR '.join(clauses)})" if clauses else None
+
+
+def loose_terms(title):
+    """The title's words for an unquoted search, so apostrophes matter less."""
+    words = re.findall(r"[^\W_]+", main_title(title).lower())
+    return " ".join([w for w in words if len(w) > 1] or words)
+
+
+def barcode_query(barcode):
+    digits = re.sub(r"\D", "", str(barcode))
+    if not digits:
+        raise ValueError("barcode has no digits")
+    # A 12-digit UPC is also stored as a 13-digit EAN with a leading zero.
+    forms = [digits]
+    if len(digits) == 12:
+        forms.append("0" + digits)
+    elif len(digits) == 13 and digits.startswith("0"):
+        forms.append(digits[1:])
+    return " OR ".join(f"barcode:{form}" for form in forms)
+
+
+def readable(item, key):
+    """The text at item[key]. ValueError if the result is not as expected."""
+    if not isinstance(item, dict) or not isinstance(item.get(key), str):
+        raise ValueError("unreadable search result")
+    return item[key]
+
+
+def describe(entity, item):
+    """One line about an existing release or release group."""
+    credits = item.get("artist-credit")
+    by = "".join(str(c.get("name") or "") + str(c.get("joinphrase") or "")
+                 for c in (credits if isinstance(credits, list) else [])
+                 if isinstance(c, dict))
+    return (f"existing {entity}: {item.get('title')!r} by {by or '?'} "
+            f"https://musicbrainz.org/{entity}/{item.get('id')}")
+
+
+def describe_artist(name, item):
+    """A line if this search result is the named artist, else None."""
+    aliases = item.get("aliases") if isinstance(item, dict) else None
+    names = [readable(item, "name"),
+             *(readable(alias, "name") for alias in aliases or [])]
+    if artist_key(name) not in map(artist_key, names):
+        return None
+    about = item.get("disambiguation")
+    return (f"existing artist for {name!r}: {item['name']}"
+            f"{f' ({about})' if about else ''} "
+            f"https://musicbrainz.org/artist/{item.get('id')} "
+            "(if it is the same one, add its mbid to the credit)")
+
+
+class Findings:
+    """What the searches of one check turned up. Prints as it goes."""
+
+    def __init__(self):
+        self.matches, self.unknown = set(), False
+
+    def search(self, entity, query, what, match, pages=MAX_PAGES,
+               read_all=True):
+        """match(item) gives a line for a match, else None.
+
+        read_all=False is for an extra, looser search whose tail can be left.
+        """
+        found = mb_search(entity, query, pages)
+        if found is None:
+            self.unknown = True
+            print(f"could not search {what}")
+            return
+        hits, unreadable = 0, False
+        for item in found:
+            try:
+                line = match(item)
+            except (ValueError, TypeError):
+                unreadable = True
+                continue
+            if line:
+                hits += 1
+                if line not in self.matches:
+                    self.matches.add(line)
+                    print(line)
+        if unreadable:
+            self.unknown = True
+            print(f"could not read some results for {what}")
+        if found.truncated and read_all:
+            print(f"list of {what} truncated: only the first {len(found)} "
+                  "results were read")
+            if not hits:
+                self.unknown = True
+
+    def verdict(self):
+        if self.matches:
+            return "possible-duplicate"
+        return "unknown" if self.unknown else "clear"
 
 
 def check(album):
@@ -383,43 +531,51 @@ def check(album):
     if not isinstance(title, str) or not title.strip():
         raise ValueError("title is required")
     artists = unlinked_artists(album)
-    matched = unknown = False
+    credits = album.get("artist_credits") or []
+    scope = artist_scope(credits)
+    barcode = (barcode_query(album["barcode"])
+               if album.get("barcode") else None)
+    findings = Findings()
 
+    def titled(entity):
+        def match(item):
+            if same_title(title, readable(item, "title")):
+                return describe(entity, item)
+            return None
+        return match
+
+    def any_release(item):
+        if not isinstance(item, dict):
+            raise ValueError("unreadable search result")
+        return describe("release", item)
+
+    if barcode:
+        findings.search("release", barcode, "releases by barcode", any_release)
     for entity, field in (("release-group", "releasegroup"),
                           ("release", "release")):
-        found = mb_search(entity, f"{field}:{phrase(main_title(title))}")
-        if found is None:
-            unknown = True
-            print(f"could not search {entity}s")
-            continue
-        for item in found:
-            if same_title(title, item.get("title", "")):
-                matched = True
-                by = "".join(c.get("name", "") + c.get("joinphrase", "")
-                             for c in item.get("artist-credit", []))
-                print(f"existing {entity}: {item['title']!r} by {by or '?'} "
-                      f"https://musicbrainz.org/{entity}/{item.get('id')}")
+        query = f"{field}:{phrase(main_title(title))}"
+        if scope:
+            query += f" AND {scope}"
+        findings.search(entity, query, f"{entity}s by title", titled(entity))
+    if scope:
+        # Compared here, because MusicBrainz's word splitting misses variants.
+        findings.search("release-group", scope, "the artist's release-groups",
+                        titled("release-group"))
+    elif any(map(is_various, credits)) and loose_terms(title):
+        findings.search(
+            "release-group",
+            f"releasegroup:({loose_terms(title)}) AND arid:{VARIOUS_MBID}",
+            "similar Various Artists release-groups", titled("release-group"),
+            pages=1, read_all=False)
 
-    for key, name in artists.items():
-        found = mb_search("artist",
-                          f"artist:{phrase(name)} OR alias:{phrase(name)}")
-        if found is None:
-            unknown = True
-            print(f"could not search for artist {name!r}")
-            continue
-        for item in found:
-            aliases = [a.get("name", "") for a in item.get("aliases") or []]
-            if key in map(normalise, [item.get("name", ""), *aliases]):
-                matched = True
-                about = item.get("disambiguation")
-                print(f"existing artist for {name!r}: {item.get('name')}"
-                      f"{f' ({about})' if about else ''} "
-                      f"https://musicbrainz.org/artist/{item.get('id')} "
-                      "(if it is the same one, add its mbid to the credit)")
+    for name in artists.values():
+        short = re.sub(r"^the\s+", "", name, flags=re.I)
+        findings.search("artist",
+                        f"artist:{phrase(short)} OR alias:{phrase(short)}",
+                        f"for artist {name!r}",
+                        lambda item: describe_artist(name, item))
 
-    if matched:
-        return "possible-duplicate"
-    return "unknown" if unknown else "clear"
+    return findings.verdict()
 
 
 def album_hash(album):
@@ -429,12 +585,28 @@ def album_hash(album):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def is_recent(when):
+    """True if the stored time is within the last CHECK_MAX_AGE."""
+    try:
+        age = utc_now() - datetime.datetime.fromisoformat(when)
+    except (TypeError, ValueError):  # not a time, or one without a zone
+        return False
+    # A little slack for a clock that has been corrected since.
+    return -datetime.timedelta(minutes=5) <= age <= CHECK_MAX_AGE
+
+
 def require_clear_check(album):
     stored = album.get("check")
     if not isinstance(stored, dict) or stored.get("hash") != album_hash(album):
         problem = "no duplicate check for this version of the album"
     elif stored.get("result") != "clear":
         problem = f"the duplicate check said {stored.get('result')!r}"
+    elif not is_recent(stored.get("time")):
+        problem = "the duplicate check is more than 24 hours old or undated"
     else:
         return
     raise ValueError(f'{problem}: run "check" first, or use --force once a '
@@ -451,7 +623,7 @@ def mb_release(mbid):
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 return "no", None
-        except (*FETCH_ERRORS, KeyError, TypeError):
+        except (*FETCH_ERRORS, KeyError, TypeError, AttributeError):
             pass
     return "unknown", None
 
@@ -531,10 +703,14 @@ def main(argv=None):
             if not isinstance(album, dict):
                 raise ValueError(f"{args.album} is not an album object")
         if args.command == "check":
+            started = utc_now().isoformat()
             result = check(album)
-            album["check"] = {"result": result, "hash": album_hash(album)}
+            album["check"] = {"result": result, "time": started,
+                              "hash": album_hash(album)}
             write_album(args.album, album)
             print(f"check: {result}")
+            if result != "clear":
+                sys.exit(1)
             return
         if args.command == "page":
             text = render_page(seed_fields(album), album["title"])
