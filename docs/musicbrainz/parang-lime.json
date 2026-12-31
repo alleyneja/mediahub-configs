@@ -1,0 +1,211 @@
+{
+  "title": "Parang Lime: Latin Folk Music from Trinidad",
+  "types": [
+    "album",
+    "compilation"
+  ],
+  "status": "official",
+  "artist_credits": [
+    {
+      "name": "Various Artists",
+      "mbid": "89ad4ac3-39f7-470e-963a-56509c546377"
+    }
+  ],
+  "year": "2010",
+  "label": "Caribbean Music Group",
+  "barcode": "602707860088",
+  "format": "Digital Media",
+  "sources": [
+    "https://music.apple.com/us/album/parang-lime-latin-folk-music-from-trinidad/359551050",
+    "https://www.deezer.com/album/1110236",
+    "https://api.deezer.com/album/1110236",
+    "https://api.deezer.com/album/1110236/tracks",
+    "https://open.spotify.com/track/4loEgW6UrYowY56hLkMQ7P",
+    "https://music.apple.com/us/album/palomita-blanca/1715238534?i=1715238535",
+    "https://musicbrainz.org/release/4b455b27-95d0-43fa-b696-27a0d5202d3c",
+    "https://buzz.tt/performer/san-jos-serenaders-256",
+    "https://musicbrainz.org/release/1025826a-6d98-49ec-9555-ba4834f97f2e"
+  ],
+  "needs_review": [],
+  "tracks": [
+    {
+      "number": "1",
+      "title": "Anisiedad",
+      "length_ms": 301567,
+      "artist_credits": [
+        {
+          "name": "La Divina Pastora"
+        }
+      ]
+    },
+    {
+      "number": "2",
+      "title": "Cantando Gloria",
+      "length_ms": 362891,
+      "artist_credits": [
+        {
+          "name": "Los Alumnos de San Juan"
+        }
+      ]
+    },
+    {
+      "number": "3",
+      "title": "El Guarapo",
+      "length_ms": 211776,
+      "artist_credits": [
+        {
+          "name": "Les Colores de Navidad"
+        }
+      ]
+    },
+    {
+      "number": "4",
+      "title": "Don Alberto",
+      "length_ms": 207202,
+      "artist_credits": [
+        {
+          "name": "Rebuscar"
+        }
+      ]
+    },
+    {
+      "number": "5",
+      "title": "Sabandeando",
+      "length_ms": 272961,
+      "artist_credits": [
+        {
+          "name": "Los Parranderos de UWI"
+        }
+      ]
+    },
+    {
+      "number": "6",
+      "title": "Sereno Sereno",
+      "length_ms": 347752,
+      "artist_credits": [
+        {
+          "name": "Los Tocadores"
+        }
+      ]
+    },
+    {
+      "number": "7",
+      "title": "El Camino",
+      "length_ms": 295368,
+      "artist_credits": [
+        {
+          "name": "Los Buenos Parranderos"
+        }
+      ]
+    },
+    {
+      "number": "8",
+      "title": "Que Venga",
+      "length_ms": 457188,
+      "artist_credits": [
+        {
+          "name": "Lara Brothers",
+          "mbid": "2cc6647f-fdb0-495e-bf37-a3a15cfb289f"
+        }
+      ]
+    },
+    {
+      "number": "9",
+      "title": "Paseo (Breakaway)",
+      "length_ms": 186304,
+      "artist_credits": [
+        {
+          "name": "Sotero",
+          "join": ", "
+        },
+        {
+          "name": "Domingo Gomez",
+          "join": " & "
+        },
+        {
+          "name": "Lopinot Serenaders",
+          "mbid": "f32e26fd-7bbd-4f35-85e9-041fed88053a"
+        }
+      ]
+    },
+    {
+      "number": "10",
+      "title": "Nascimento",
+      "length_ms": 306629,
+      "artist_credits": [
+        {
+          "name": "Los Pastores"
+        }
+      ]
+    },
+    {
+      "number": "11",
+      "title": "Vamos Todos",
+      "length_ms": 180684,
+      "artist_credits": [
+        {
+          "name": "San Jose Serenaders",
+          "mbid": "d748a742-d1cf-4505-bfb2-bef991439400"
+        }
+      ]
+    },
+    {
+      "number": "12",
+      "title": "Merenge",
+      "length_ms": 201629,
+      "artist_credits": [
+        {
+          "name": "Sylvestre Mata",
+          "join": " & "
+        },
+        {
+          "name": "Lopinot Serenaders",
+          "mbid": "f32e26fd-7bbd-4f35-85e9-041fed88053a"
+        }
+      ]
+    },
+    {
+      "number": "13",
+      "title": "La Gallina",
+      "length_ms": 208618,
+      "artist_credits": [
+        {
+          "name": "Papa Ghun",
+          "join": ", "
+        },
+        {
+          "name": "Sotero Gomez",
+          "join": " & "
+        },
+        {
+          "name": "Lopinot Serenaders",
+          "mbid": "f32e26fd-7bbd-4f35-85e9-041fed88053a"
+        }
+      ]
+    },
+    {
+      "number": "14",
+      "title": "Bolero",
+      "length_ms": 271962,
+      "artist_credits": [
+        {
+          "name": "Los Alcaran"
+        }
+      ]
+    },
+    {
+      "number": "15",
+      "title": "Chinee Parang",
+      "length_ms": 280971,
+      "artist_credits": [
+        {
+          "name": "Paramininos",
+          "join": " feat. "
+        },
+        {
+          "name": "Damien Joseph"
+        }
+      ]
+    }
+  ]
+}

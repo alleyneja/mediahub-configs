@@ -37,4 +37,4 @@ that is normal.
   hours because the metadata refresh queue can hold thousands of items.
 - These albums are not tracked by Lidarr. Nothing registers them there.
 
-Related: MusicBrainz contribution process, issue #107.
+Related: [adding the album to MusicBrainz](musicbrainz-contribution.md), issue #107.
