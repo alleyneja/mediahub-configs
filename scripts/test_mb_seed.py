@@ -1,10 +1,14 @@
 """Tests for mb_seed.py. ffprobe is stubbed; no audio files or network needed."""
+import contextlib
 import copy
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.parse
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
@@ -27,6 +31,11 @@ ALBUM = {
 
 def album(**changes):
     return {**copy.deepcopy(ALBUM), **changes}
+
+
+def checked(data, result="clear"):
+    return {**data, "check": {"result": result,
+                              "hash": mb_seed.album_hash(data)}}
 
 
 class FormParser(HTMLParser):
@@ -305,7 +314,7 @@ class CliTest(unittest.TestCase):
     def test_page_command(self):
         with tempfile.TemporaryDirectory() as tmp:
             src, out = Path(tmp) / "album.json", Path(tmp) / "page.html"
-            src.write_text(json.dumps(ALBUM), encoding="utf-8")
+            src.write_text(json.dumps(checked(ALBUM)), encoding="utf-8")
             mb_seed.main(["page", str(src), "-o", str(out)])
             self.assertIn(("name", "Parang Lime"),
                           FormParser(out.read_text(encoding="utf-8")).inputs)
@@ -326,6 +335,358 @@ class CliTest(unittest.TestCase):
                     mb_seed.main(["draft", tmp, "-o", str(out)])
             self.assertIn("exists", str(caught.exception))
             self.assertEqual(out.read_text(encoding="utf-8"), "researched")
+
+
+class BlankCreditTest(unittest.TestCase):
+    def assertRejected(self, credits, message):
+        for change in ({"artist_credits": credits},
+                       {"tracks": [{"title": "T", "artist_credits": credits}]}):
+            with self.subTest(change=change), \
+                    self.assertRaisesRegex(ValueError, message):
+                mb_seed.seed_fields(album(**change))
+
+    def test_credit_needs_a_name_or_mbid(self):
+        for credit in ({}, {"name": ""}, {"name": "  "}, {"mbid": " "},
+                       {"join": " & "}):
+            self.assertRejected([credit], "name or an mbid")
+
+    def test_blank_join_rejected(self):
+        self.assertRejected([{"name": "A", "join": "  "}, {"name": "B"}],
+                            "join")
+
+    def test_mbid_alone_accepted(self):
+        fields = mb_seed.seed_fields(album(artist_credits=[{"mbid": VA,
+                                                            "name": " "}]))
+        self.assertIn(("artist_credit.names.0.mbid", VA), fields)
+        self.assertNotIn(("artist_credit.names.0.name", " "), fields)
+
+
+EMPTY = {"artist": {"artists": []}, "release-group": {"release-groups": []},
+         "release": {"releases": []}}
+RG = "11111111-1111-1111-1111-111111111111"
+RELEASE = "22222222-2222-2222-2222-222222222222"
+KEY = "not-a-real-key"
+
+
+def http_error(code, body=b'{"error": "busy"}'):
+    return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(body))
+
+
+class Net(unittest.TestCase):
+    """Fake urlopen and clock. self.reply(url) returns data or an exception."""
+
+    def setUp(self):
+        self.now, self.requests, self.times = 1000.0, [], []
+        self.answers = dict(EMPTY)
+
+        def sleep(seconds):
+            self.now += seconds
+
+        def urlopen(request, timeout=None):
+            self.assertTrue(timeout)
+            self.requests.append(request)
+            self.times.append(self.now)
+            data = self.reply(request.full_url)
+            if isinstance(data, Exception):
+                raise data
+            if not isinstance(data, bytes):
+                data = json.dumps(data).encode()
+            return io.BytesIO(data)
+
+        for target, name, fake in (
+                (mb_seed.urllib.request, "urlopen", urlopen),
+                (mb_seed.time, "monotonic", lambda: self.now),
+                (mb_seed.time, "sleep", sleep)):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.output = io.StringIO()
+        redirect = contextlib.redirect_stdout(self.output)
+        redirect.__enter__()
+        self.addCleanup(redirect.__exit__, None, None, None)
+
+    def reply(self, url):
+        entity = urllib.parse.urlsplit(url).path.split("/")[3]
+        return self.answers[entity]
+
+    def searched(self, entity):
+        return [urllib.parse.parse_qs(urllib.parse.urlsplit(r.full_url).query)
+                ["query"][0] for r in self.requests
+                if f"/ws/2/{entity}?" in r.full_url]
+
+
+class SearchTest(Net):
+    def test_busy_or_broken_is_unknown_after_three_tries(self):
+        for failure in (http_error(503), {"error": "currently busy"},
+                        urllib.error.URLError("down"), TimeoutError(),
+                        b"<html>", {}, []):
+            with self.subTest(failure=failure):
+                self.requests.clear()
+                self.answers["release"] = failure
+                self.assertIsNone(mb_seed.mb_search("release", "x"))
+                self.assertEqual(len(self.requests), 3)
+
+    def test_recovers_on_retry(self):
+        replies = [http_error(503), {"releases": [{"title": "A"}]}]
+        self.reply = lambda url: replies.pop(0)
+        self.assertEqual(mb_seed.mb_search("release", "x"), [{"title": "A"}])
+
+    def test_request(self):
+        mb_seed.mb_search("release-group", 'releasegroup:"A & B"')
+        request = self.requests[0]
+        self.assertTrue(request.full_url.startswith(
+            "https://musicbrainz.org/ws/2/release-group?"))
+        self.assertIn("fmt=json", request.full_url)
+        self.assertEqual(
+            request.get_header("User-agent"),
+            "mediahub-mb-seed/0.1 "
+            "(https://github.com/alleyneja/mediahub-configs)")
+
+    def test_retries_back_off(self):
+        self.answers["release"] = http_error(503)
+        mb_seed.mb_search("release", "x")
+        self.assertEqual(
+            [b - a for a, b in zip(self.times, self.times[1:])], [2, 4])
+
+    def test_calls_spaced_a_second_apart(self):
+        self.answers["release"] = http_error(503)
+        mb_seed.mb_search("release", "x")
+        mb_seed.mb_search("artist", "x")
+        gaps = [b - a for a, b in zip(self.times, self.times[1:])]
+        self.assertEqual(len(gaps), 3)
+        self.assertTrue(all(gap >= 1 for gap in gaps), gaps)
+
+
+def found(entity, title, **extra):
+    return {entity + "s": [{"id": RG, "title": title, **extra}]}
+
+
+class CheckTest(Net):
+    def test_empty_results_are_clear(self):
+        self.assertEqual(mb_seed.check(album()), "clear")
+        self.assertTrue(self.searched("release-group"))
+        self.assertTrue(self.searched("release"))
+        self.assertEqual(len(self.searched("artist")), 1)  # La Divina Pastora
+
+    def test_matching_release_group_or_release(self):
+        for entity in ("release-group", "release"):
+            with self.subTest(entity=entity):
+                self.answers = {**EMPTY,
+                                entity: found(entity, "Parang Lime")}
+                self.assertEqual(mb_seed.check(album()), "possible-duplicate")
+                self.assertIn(f"/{entity}/{RG}", self.output.getvalue())
+
+    def test_titles_tolerate_case_punctuation_and_subtitles(self):
+        for ours, theirs in (
+                ("Parang Lime", "PARANG-LIME!"),
+                ("Don't Stop", "Dont stop"),
+                ("Don\u2019t Stop", "Don't Stop"),
+                ("Rock & Roll", "rock and roll"),
+                ("Navidad en Espa\u00f1a", "Navidad en Espana"),
+                ("Parang Lime", "Parang Lime: Latin Folk Music"),
+                ("Parang Lime - Latin Folk Music", "Parang Lime"),
+                ("Parang Lime (Remastered)", "Parang Lime"),
+                ("!!!", "!!!")):
+            with self.subTest(ours=ours, theirs=theirs):
+                self.answers["release-group"] = found("release-group", theirs)
+                self.assertEqual(mb_seed.check(album(title=ours)),
+                                 "possible-duplicate")
+
+    def test_other_titles_do_not_match(self):
+        self.answers["release-group"] = found("release-group",
+                                              "Parang Limeade")
+        self.assertEqual(mb_seed.check(album()), "clear")
+
+    def test_searches_the_main_title_and_escapes_quotes(self):
+        mb_seed.check(album(title='A "B": Subtitle'))
+        self.assertEqual(self.searched("release-group"),
+                         ['releasegroup:"A \\"B\\""'])
+
+    def test_various_artists_is_not_searched(self):
+        for credit in ({"name": "Various Artists", "mbid": VA},
+                       {"name": "various artists"}):
+            with self.subTest(credit=credit):
+                self.requests.clear()
+                mb_seed.check(album(artist_credits=[credit], tracks=[
+                    {"title": "T"}]))
+                self.assertEqual(self.searched("artist"), [])
+
+    def test_existing_artist_without_mbid(self):
+        self.answers["artist"] = {"artists": [
+            {"id": RG, "name": "Other", "aliases": [
+                {"name": "la divina pastora"}]}]}
+        self.assertEqual(mb_seed.check(album()), "possible-duplicate")
+        self.assertIn(f"/artist/{RG}", self.output.getvalue())
+        # Linking the artist by mbid settles it.
+        linked = album()
+        linked["tracks"][0]["artist_credits"][0]["mbid"] = RG
+        self.assertEqual(mb_seed.check(linked), "clear")
+
+    def test_partial_artist_name_does_not_match(self):
+        self.answers["artist"] = {"artists": [{"id": RG, "name": "Pastora"}]}
+        self.assertEqual(mb_seed.check(album()), "clear")
+
+    def test_any_failed_search_is_unknown(self):
+        for entity in EMPTY:
+            with self.subTest(entity=entity):
+                self.answers = {**EMPTY, entity: {"error": "busy"}}
+                self.assertEqual(mb_seed.check(album()), "unknown")
+
+    def test_match_wins_over_failed_search(self):
+        self.answers["release"] = http_error(503)
+        self.answers["release-group"] = found("release-group", "Parang Lime")
+        self.assertEqual(mb_seed.check(album()), "possible-duplicate")
+
+    def test_bad_album_rejected(self):
+        for change in ({"title": " "}, {"artist_credits": [{}]},
+                       {"tracks": ["T"]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                mb_seed.check(album(**change))
+
+
+class CheckCliTest(Net):
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.src = Path(tmp.name) / "album.json"
+        self.out = Path(tmp.name) / "page.html"
+        self.src.write_text(json.dumps(ALBUM), encoding="utf-8")
+
+    def page(self, *extra):
+        mb_seed.main(["page", str(self.src), "-o", str(self.out), *extra])
+
+    def assertRefused(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.page()
+        self.assertIn("check", str(caught.exception))
+        self.assertFalse(self.out.exists())
+
+    def load(self):
+        return json.loads(self.src.read_text(encoding="utf-8"))
+
+    def test_check_stores_result_and_page_accepts_it(self):
+        self.assertRefused()
+        mb_seed.main(["check", str(self.src)])
+        stored = self.load()
+        self.assertEqual(stored.pop("check")["result"], "clear")
+        self.assertEqual(stored, ALBUM)
+        self.page()
+        self.assertTrue(self.out.exists())
+        # Checking again does not change the hash.
+        first = self.load()["check"]["hash"]
+        mb_seed.main(["check", str(self.src)])
+        self.assertEqual(self.load()["check"]["hash"], first)
+
+    def test_edit_after_check_refused(self):
+        mb_seed.main(["check", str(self.src)])
+        self.src.write_text(json.dumps({**self.load(), "title": "Other"}),
+                            encoding="utf-8")
+        self.assertRefused()
+
+    def test_not_clear_refused_unless_forced(self):
+        for answer in (found("release", "Parang Lime"), {"error": "busy"}):
+            with self.subTest(answer=answer):
+                self.answers["release"] = answer
+                mb_seed.main(["check", str(self.src)])
+                self.assertRefused()
+        self.page("--force")
+        self.assertTrue(self.out.exists())
+
+    def test_force_does_not_skip_validation(self):
+        self.src.write_text(json.dumps(album(sources=[])), encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            self.page("--force")
+
+    def test_malformed_stored_check_refused(self):
+        self.src.write_text(json.dumps(album(check="clear")),
+                            encoding="utf-8")
+        self.assertRefused()
+
+
+class StatusTest(Net):
+    def setUp(self):
+        super().setUp()
+        self.mb = {"id": RELEASE, "release-group": {"id": RG}}
+        self.lidarr = [{"foreignAlbumId": RG}]
+        config = f"<Config><ApiKey>{KEY}</ApiKey></Config>"
+        self.docker = mock.patch.object(
+            mb_seed.subprocess, "run",
+            return_value=subprocess.CompletedProcess([], 0, config, ""))
+        self.run_mock = self.docker.start()
+        self.addCleanup(self.docker.stop)
+
+    def reply(self, url):
+        return self.mb if "musicbrainz.org" in url else self.lidarr
+
+    def status(self):
+        mb_seed.main(["status", RELEASE])
+        text = self.output.getvalue()
+        self.assertNotIn(KEY, text)
+        self.output.seek(0)
+        self.output.truncate()
+        return dict(line.split(": ", 1) for line in text.splitlines())
+
+    def assertStatus(self, musicbrainz, lidarr):
+        lines = self.status()
+        self.assertEqual(lines["MusicBrainz"].split()[0], musicbrainz)
+        self.assertEqual(lines["Lidarr"].split()[0], lidarr)
+
+    def test_in_both(self):
+        self.assertStatus("yes", "yes")
+        mb, lidarr = self.requests
+        self.assertIn(f"/ws/2/release/{RELEASE}?", mb.full_url)
+        self.assertIn("inc=release-groups", mb.full_url)
+        url = urllib.parse.unquote(lidarr.full_url)
+        self.assertEqual(url, "http://127.0.0.1:8686/api/v1/album/lookup"
+                              f"?term=lidarr:{RG}")
+        self.assertEqual(lidarr.get_header("X-api-key"), KEY)
+        self.assertEqual(lidarr.get_method(), "GET")
+        self.assertEqual(self.run_mock.call_args.args[0][:3],
+                         ["docker", "exec", "lidarr"])
+
+    def test_lidarr_does_not_return_it(self):
+        for answer in ([], [{"foreignAlbumId": RELEASE}]):
+            with self.subTest(answer=answer):
+                self.lidarr = answer
+                self.assertStatus("yes", "no")
+
+    def test_lidarr_unreachable_is_unknown(self):
+        for answer in (urllib.error.URLError("refused"), http_error(503),
+                       b"<html>", {"message": "x"}):
+            with self.subTest(answer=answer):
+                self.lidarr = answer
+                self.assertStatus("yes", "unknown")
+
+    def test_no_key_is_unknown(self):
+        for failure in (FileNotFoundError("docker"),
+                        subprocess.CalledProcessError(1, "docker"),
+                        subprocess.TimeoutExpired("docker", 1)):
+            with self.subTest(failure=failure):
+                self.run_mock.side_effect = failure
+                self.assertStatus("yes", "unknown")
+        self.run_mock.side_effect = None
+        self.run_mock.return_value = subprocess.CompletedProcess(
+            [], 0, "<Config/>", "")
+        self.assertStatus("yes", "unknown")
+
+    def test_mb_does_not_have_it(self):
+        self.mb = http_error(404, b'{"error": "Not Found"}')
+        self.assertStatus("no", "unknown")
+        self.assertEqual(len(self.requests), 1)
+
+    def test_mb_busy_is_unknown(self):
+        for answer in (http_error(503), {"error": "busy"}, {"id": RELEASE}):
+            with self.subTest(answer=answer):
+                self.mb = answer
+                self.requests.clear()
+                self.assertStatus("unknown", "unknown")
+                self.assertEqual(len(self.requests), 3)
+
+    def test_bad_mbid_rejected(self):
+        with self.assertRaises(SystemExit):
+            mb_seed.main(["status", "../artist"])
+        self.assertEqual(self.requests, [])
 
 
 if __name__ == "__main__":

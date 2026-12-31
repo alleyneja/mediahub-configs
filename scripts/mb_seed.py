@@ -3,19 +3,41 @@
 
   mb_seed.py draft FOLDER -o album.json   read tags and durations from the files
   (research the album, add "sources", settle and empty "needs_review")
+  mb_seed.py check album.json             look for duplicates on MusicBrainz
   mb_seed.py page album.json -o page.html a person opens this, checks and submits
+  mb_seed.py status RELEASE_MBID          does MusicBrainz / Lidarr have it yet?
+
+"page" refuses unless "check" found nothing and album.json is unchanged since,
+or --force is given after a person has looked at the matches.
 
 The data becomes public, so unknown fields are omitted, never guessed.
 Field names: https://musicbrainz.org/doc/Development/Seeding/Release_Editor
 """
 import argparse
+import hashlib
 import html
+import http.client
 import json
+import os
 import re
 import subprocess
 import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 from pathlib import Path
 
+MB_API = "https://musicbrainz.org/ws/2/"
+USER_AGENT = ("mediahub-mb-seed/0.1 "
+              "(https://github.com/alleyneja/mediahub-configs)")
+MB_INTERVAL = 1.0  # MusicBrainz allows one request a second
+TRIES = 3
+LIDARR_CONTAINER = "lidarr"
+LIDARR_API = "http://127.0.0.1:8686/api/v1/"
+FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException)
 RELEASE_ADD_URL = "https://musicbrainz.org/release/add"
 VARIOUS = "Various Artists"
 VARIOUS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377"
@@ -170,8 +192,12 @@ def credit_fields(prefix, credits, where):
             for c in credits):
         raise ValueError(f"{where}: artist_credits must be a list of objects "
                          "with text values")
+    if not all((c.get("name") or "").strip() or (c.get("mbid") or "").strip()
+               for c in credits):
+        raise ValueError(f"{where}: every entry in artist_credits needs a "
+                         "name or an mbid")
     # Without a join phrase MusicBrainz runs the names together ("AB").
-    if not all(c.get("join") for c in credits[:-1]):
+    if not all((c.get("join") or "").strip() for c in credits[:-1]):
         raise ValueError(f'{where}: every artist credit but the last needs a '
                          '"join" such as " & "')
     fields = []
@@ -181,7 +207,7 @@ def credit_fields(prefix, credits, where):
                            ("name", credit.get("name")),
                            ("artist.name", credit.get("name")),
                            ("join_phrase", credit.get("join"))):
-            if value:
+            if value and (key == "join_phrase" or value.strip()):
                 fields.append((base + key, value))
     return fields
 
@@ -264,6 +290,219 @@ saved until you check every field there and click "Enter edit" yourself.</p>
 """
 
 
+_last_request = time.monotonic()
+
+
+def mb_get(path, params):
+    """One MusicBrainz request, spaced from the last. Raises FETCH_ERRORS."""
+    global _last_request
+    wait = _last_request + MB_INTERVAL - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    url = MB_API + path + "?" + urllib.parse.urlencode({**params, "fmt": "json"})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = json.load(response)
+    finally:
+        _last_request = time.monotonic()
+    if not isinstance(data, dict) or "error" in data:
+        raise ValueError("MusicBrainz returned an error")
+    return data
+
+
+def back_off(attempt):
+    """Wait longer before each retry: a busy server needs the room."""
+    if attempt:
+        time.sleep(2 ** attempt)
+
+
+def mb_search(entity, query):
+    """Search results, or None if unknown (busy or failed every try)."""
+    for attempt in range(TRIES):
+        back_off(attempt)
+        try:
+            found = mb_get(entity, {"query": query, "limit": 100})[entity + "s"]
+            if isinstance(found, list):
+                return found
+        except (*FETCH_ERRORS, KeyError):
+            pass
+    return None
+
+
+def normalise(text):
+    """Lower case, no accents or punctuation, for comparing names."""
+    text = unicodedata.normalize("NFKD", text.casefold().replace("&", " and "))
+    text = "".join(c for c in text
+                   if not unicodedata.combining(c) and c not in "'\u2019")
+    words = "".join(c if c.isalnum() else " " for c in text).split()
+    return " ".join(words) or text.strip()
+
+
+def main_title(title):
+    """The title without a subtitle or a trailing remark in brackets."""
+    return re.split(r":| [-\u2013\u2014] | [(\[]", title)[0].strip() or title
+
+
+def same_title(ours, theirs):
+    def forms(title):
+        return {normalise(title), normalise(main_title(title))}
+    return bool(forms(ours) & forms(theirs))
+
+
+def phrase(text):
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def unlinked_artists(album):
+    """Names credited without an mbid, each once. Validates the credits."""
+    groups = [("release", album.get("artist_credits") or [])]
+    for position, track in enumerate(album.get("tracks") or [], 1):
+        if not isinstance(track, dict):
+            raise ValueError(f"track {position} is not an object")
+        groups.append((f"track {position}",
+                       track.get("artist_credits") or []))
+    names = {}
+    for where, credits in groups:
+        credit_fields("", credits, where)
+        for credit in credits:
+            name = (credit.get("name") or "").strip()
+            if (name and not (credit.get("mbid") or "").strip()
+                    and normalise(name) != normalise(VARIOUS)):
+                names.setdefault(normalise(name), name)
+    return names
+
+
+def check(album):
+    """Look for the album and its unlinked artists. Prints what matches.
+
+    Returns "clear", "possible-duplicate" or "unknown".
+    """
+    title = album.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("title is required")
+    artists = unlinked_artists(album)
+    matched = unknown = False
+
+    for entity, field in (("release-group", "releasegroup"),
+                          ("release", "release")):
+        found = mb_search(entity, f"{field}:{phrase(main_title(title))}")
+        if found is None:
+            unknown = True
+            print(f"could not search {entity}s")
+            continue
+        for item in found:
+            if same_title(title, item.get("title", "")):
+                matched = True
+                by = "".join(c.get("name", "") + c.get("joinphrase", "")
+                             for c in item.get("artist-credit", []))
+                print(f"existing {entity}: {item['title']!r} by {by or '?'} "
+                      f"https://musicbrainz.org/{entity}/{item.get('id')}")
+
+    for key, name in artists.items():
+        found = mb_search("artist",
+                          f"artist:{phrase(name)} OR alias:{phrase(name)}")
+        if found is None:
+            unknown = True
+            print(f"could not search for artist {name!r}")
+            continue
+        for item in found:
+            aliases = [a.get("name", "") for a in item.get("aliases") or []]
+            if key in map(normalise, [item.get("name", ""), *aliases]):
+                matched = True
+                about = item.get("disambiguation")
+                print(f"existing artist for {name!r}: {item.get('name')}"
+                      f"{f' ({about})' if about else ''} "
+                      f"https://musicbrainz.org/artist/{item.get('id')} "
+                      "(if it is the same one, add its mbid to the credit)")
+
+    if matched:
+        return "possible-duplicate"
+    return "unknown" if unknown else "clear"
+
+
+def album_hash(album):
+    """Identifies the album's contents, apart from the stored check result."""
+    content = {key: value for key, value in album.items() if key != "check"}
+    text = json.dumps(content, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def require_clear_check(album):
+    stored = album.get("check")
+    if not isinstance(stored, dict) or stored.get("hash") != album_hash(album):
+        problem = "no duplicate check for this version of the album"
+    elif stored.get("result") != "clear":
+        problem = f"the duplicate check said {stored.get('result')!r}"
+    else:
+        return
+    raise ValueError(f'{problem}: run "check" first, or use --force once a '
+                     "person has confirmed it is not already on MusicBrainz")
+
+
+def mb_release(mbid):
+    """("yes", release group id), ("no", None) or ("unknown", None)."""
+    for attempt in range(TRIES):
+        back_off(attempt)
+        try:
+            data = mb_get(f"release/{mbid}", {"inc": "release-groups"})
+            return "yes", str(uuid.UUID(data["release-group"]["id"]))
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return "no", None
+        except (*FETCH_ERRORS, KeyError, TypeError):
+            pass
+    return "unknown", None
+
+
+def lidarr_key():
+    """Lidarr's API key, read from its container. Never print it."""
+    config = subprocess.run(
+        ["docker", "exec", LIDARR_CONTAINER, "cat", "/config/config.xml"],
+        capture_output=True, encoding="utf-8", check=True, timeout=30).stdout
+    match = re.search(r"<ApiKey>\s*(\w[\w-]*)\s*</ApiKey>", config)
+    if not match:
+        raise ValueError("no API key in Lidarr's config")
+    return match.group(1)
+
+
+def lidarr_has(release_group):
+    """"yes", "no" or "unknown". Only reads from Lidarr."""
+    try:
+        term = urllib.parse.quote(f"lidarr:{release_group}")
+        request = urllib.request.Request(
+            f"{LIDARR_API}album/lookup?term={term}",
+            headers={"X-Api-Key": lidarr_key()})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            albums = json.load(response)
+        if not isinstance(albums, list):
+            return "unknown"
+        found = any(a.get("foreignAlbumId") == release_group for a in albums)
+        return "yes" if found else "no"
+    except (*FETCH_ERRORS, subprocess.SubprocessError, AttributeError):
+        return "unknown"
+
+
+def status(mbid):
+    mbid = str(uuid.UUID(mbid))  # ValueError for anything else
+    in_mb, release_group = mb_release(mbid)
+    print(f"MusicBrainz: {in_mb}")
+    if release_group:
+        print(f"Lidarr: {lidarr_has(release_group)} "
+              f"(release group {release_group})")
+    else:
+        print("Lidarr: unknown (no release group id from MusicBrainz)")
+
+
+def write_album(path, album):
+    """Replace album.json in one step, so research cannot be half written."""
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(album, indent=2, ensure_ascii=False) + "\n",
+                         encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -272,15 +511,35 @@ def main(argv=None):
         command = commands.add_parser(name)
         command.add_argument(source, type=Path)
         command.add_argument("-o", "--output", type=Path, required=True)
+        if name == "page":
+            command.add_argument(
+                "--force", action="store_true",
+                help="make the page without a clear duplicate check")
+    commands.add_parser("check").add_argument("album", type=Path)
+    commands.add_parser("status").add_argument("release_mbid")
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "status":
+            status(args.release_mbid)
+            return
         if args.command == "draft":
             album = draft(args.folder)
             text = json.dumps(album, indent=2, ensure_ascii=False) + "\n"
         else:
             album = json.loads(args.album.read_text(encoding="utf-8"))
+            if not isinstance(album, dict):
+                raise ValueError(f"{args.album} is not an album object")
+        if args.command == "check":
+            result = check(album)
+            album["check"] = {"result": result, "hash": album_hash(album)}
+            write_album(args.album, album)
+            print(f"check: {result}")
+            return
+        if args.command == "page":
             text = render_page(seed_fields(album), album["title"])
+            if not args.force:
+                require_clear_check(album)
         # "x": a draft must not wipe an album.json someone has researched.
         mode = "x" if args.command == "draft" else "w"
         with args.output.open(mode, encoding="utf-8") as output:
