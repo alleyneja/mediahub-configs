@@ -46,11 +46,13 @@ services:
       retries: 5
 
   backend:
-    image: ghcr.io/artcc/freelingo-backend:latest
-    pull_policy: missing
+    # OUR BUILD (v1.16.0 + Authentik sign-in), built on r9; do not switch back to upstream :latest
+    # without following docs/freelingo-sso.md (the database has migration 0068).
+    image: freelingo-backend:sso-1.16.0
+    pull_policy: never
     container_name: freelingo-backend
     labels:
-      - wud.trigger.include=dockercompose.freelingo
+      - wud.watch=false
     restart: unless-stopped
     command: >
       sh -c "cd /tmp && PYTHONPATH=/app alembic -c /app/alembic.ini upgrade head && cd /app && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-2}"
@@ -58,6 +60,7 @@ services:
       - ${DATA_PATH}/avatars:/app/avatars
       - ${DATA_PATH}/audio:${AUDIO_STORAGE_PATH:-/data/audio}
       - ${DATA_PATH}/tts_previews:/app/tts_previews
+      - ${DATA_PATH}/certs:/certs:ro
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
@@ -77,6 +80,13 @@ services:
       STT_BASE_URL: http://whisper:9000
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
       FIRST_USER_IS_ADMIN: "true"
+      OIDC_ISSUER_URL: https://auth.lan/application/o/freelingo/
+      OIDC_CLIENT_ID: freelingo
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      OIDC_PROVIDER_NAME: Authentik
+      OIDC_CA_BUNDLE: /certs/caddy-root.crt
+      OIDC_AUTO_REGISTER: "true"
+      OIDC_LINK_BY_EMAIL: "true"
       AVAILABLE_TARGET_LANGUAGES: '["es-ES","ja-JP"]'
       EMAIL_ENABLED: "false"
       STRIPE_ENABLED: "false"
@@ -93,11 +103,13 @@ services:
       - r9_internal
 
   frontend:
-    image: ghcr.io/artcc/freelingo-frontend:latest
-    pull_policy: missing
+    # OUR BUILD (v1.16.0 + Authentik sign-in), built on r9; do not switch back to upstream :latest
+    # without following docs/freelingo-sso.md (the database has migration 0068).
+    image: freelingo-frontend:sso-1.16.0
+    pull_policy: never
     container_name: freelingo-frontend
     labels:
-      - wud.trigger.include=dockercompose.freelingo
+      - wud.watch=false
     restart: unless-stopped
     environment:
       BACKEND_URL: http://backend:8000
