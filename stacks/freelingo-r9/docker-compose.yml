@@ -83,6 +83,10 @@ services:
       OIDC_ISSUER_URL: https://auth.lan/application/o/freelingo/
       OIDC_CLIENT_ID: freelingo
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      # Household server, local models: no usage limits (0 = unlimited). Applies to new accounts.
+      DEFAULT_CONVERSATION_DAILY_MINUTES: "0"
+      DEFAULT_CONVERSATION_WEEKLY_MINUTES: "0"
+      DEFAULT_MONTHLY_TOKENS_LIMIT: "0"
       OIDC_PROVIDER_NAME: Authentik
       OIDC_CA_BUNDLE: /certs/caddy-root.crt
       OIDC_AUTO_REGISTER: "true"
