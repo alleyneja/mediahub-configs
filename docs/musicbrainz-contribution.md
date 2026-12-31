@@ -41,14 +41,32 @@ data). The import route for the audio itself is in
      MBIDs) and check again. It is never sent to MusicBrainz, and a new artist with the same
      name, or any release, release group or barcode match, still stops the check.
    - For any other match, or if the search never gets through, a person must open the matches
-     and confirm the release is not there. Only they may then use `--force` in step 4. Claude
+     and confirm the release is not there. Only they may then use `--force` in step 5. Claude
      does not.
 
-4. **Page:** `scripts/mb_seed.py page docs/musicbrainz/<album>.json -o ~/<album>.html`.
+4. **Artists first**, for any credit with no `mbid`. Creating them from these links
+   saves typing each one into the release form. In the album file give each such credit a
+   `new_artists` entry:
+
+       "new_artists": {"La Divina Pastora": {"sort_name": "Divina Pastora, La",
+                                             "disambiguation": "Trinidad parang"}}
+
+   - `sort_name` follows the [sort name style](https://musicbrainz.org/doc/Style/Artist/Sort_Name):
+     a leading article moves to the end, a person is "Family name, Given name".
+   - `type` (`person` or `group`) only if a source says so. No gender, area or dates.
+   - A credit that is probably another one's act takes only `{"credit_as": "<that name>"}`:
+     it gets no link, and the page says the owner has to decide.
+
+   Re-run `check`, build the page (next step) and the owner opens each "Add artist" link,
+   confirms the artist is not already there, presses "Enter edit" and sends back the new
+   artist links. Add those `mbid`s to the credits, check again and build a new page: only
+   that page is used for the release.
+
+5. **Page:** `scripts/mb_seed.py page docs/musicbrainz/<album>.json -o ~/<album>.html`.
    Write the `.html` outside the repo. It needs a clear check from the last 24 hours on the
    unchanged file.
 
-5. **Owner submits.** Re-run `check` right before submitting, as someone may have added
+6. **Owner submits.** Re-run `check` right before submitting, as someone may have added
    the release since. Then:
    - Log in at musicbrainz.org first, in the same browser.
    - Open the page and press "Open in MusicBrainz".
@@ -56,19 +74,19 @@ data). The import route for the audio itself is in
      press Continue.
    - If it says "This page has expired", go back to our page and press the button again.
    - Compare every field. Pick the label from the search results.
-   - For each artist with no `mbid`, never pick an existing artist just because the name
-     matches: only if its page shows it is the same act. Otherwise choose "Add a new artist"
-     with a short disambiguation, such as "Trinidad parang group". If unsure, stop and ask.
+   - Every artist should already have its `mbid` (step 4). Never pick an existing artist
+     just because the name matches: only if its page shows it is the same act. If unsure,
+     stop and ask.
    - Press "Enter edit" and note the release's ID (the last part of its URL).
 
-6. **Status:** after submitting, run `scripts/mb_seed.py status <release-mbid>`. New entries
+7. **Status:** after submitting, run `scripts/mb_seed.py status <release-mbid>`. New entries
    usually take hours to reach Lidarr, sometimes longer, so `Lidarr: no` at first is normal.
 
-7. **Later: add the album in Lidarr under its artist.** Add New, search
+8. **Later: add the album in Lidarr under its artist.** Add New, search
    `lidarr:<release-group-id>` (printed by `status`), and add that one album. For a
    compilation the artist is Various Artists, which is already in our Lidarr. Keep it on the
    "None" metadata profile so it does not pull in every compilation.
 
-8. **Later: manual import** of the files we already have (Wanted > Manual Import, folder
+9. **Later: manual import** of the files we already have (Wanted > Manual Import, folder
    `/data/music/<Artist>/<Album (Year)>` as Lidarr sees it). Check the track matching before
    confirming; importing may rename the files.

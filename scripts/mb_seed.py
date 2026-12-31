@@ -13,6 +13,8 @@ given after a person has looked at the matches.
 
 The data becomes public, so unknown fields are omitted, never guessed.
 Field names: https://musicbrainz.org/doc/Development/Seeding/Release_Editor
+and .../Seeding/Artist_Editor; name, sort_name, comment and edit_note are the
+fields of the server's lib/MusicBrainz/Server/Form/Artist.pm and EditNote.pm.
 """
 import argparse
 import datetime
@@ -44,6 +46,9 @@ LIDARR_CONTAINER = "lidarr"
 LIDARR_API = "http://127.0.0.1:8686/api/v1/"
 FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException)
 RELEASE_ADD_URL = "https://musicbrainz.org/release/add"
+ARTIST_ADD_URL = "https://musicbrainz.org/artist/create"
+ARTIST_TYPE_IDS = {"person": "1", "group": "2"}
+NEW_ARTIST_KEYS = {"sort_name", "disambiguation", "type", "credit_as"}
 VARIOUS = "Various Artists"
 VARIOUS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377"
 AUDIO_SUFFIXES = {".aac", ".aiff", ".alac", ".flac", ".m4a", ".mp3", ".ogg",
@@ -52,7 +57,7 @@ AUDIO_SUFFIXES = {".aac", ".aiff", ".alac", ".flac", ".m4a", ".mp3", ".ogg",
 ALBUM_KEYS = {"title", "types", "status", "artist_credits", "year", "month",
               "day", "country", "label", "label_mbid", "barcode", "format",
               "different_artists", "sources", "needs_review", "tracks",
-              "check"}  # "check" is written by the "check" command
+              "new_artists", "check"}  # "check" is written by "check"
 # Signs that one tag may name several artists. A person decides; never split here.
 COMBINED_ARTIST = re.compile(
     r"[,;&]| / |\b(?:feat|ft|featuring)\b| (?:and|y|x|\+|vs\.?|with) ", re.I)
@@ -322,8 +327,94 @@ def seed_fields(album):
     return fields
 
 
-def render_page(fields, title):
-    """A local HTML page whose button POSTs the fields to MusicBrainz."""
+def artist_note(album):
+    lines = [f"New artist credited on the album {album['title']!r}."]
+    if album.get("barcode"):
+        lines.append(f"Barcode: {barcode_digits(album['barcode'])}")
+    lines.append("Prepared by Claude (AI). The submitter reviewed it before "
+                 "submitting.")
+    return "\n".join(lines) + "\n\nSources:\n" + "\n".join(album["sources"])
+
+
+def new_artist_links(album):
+    """([(name, "Add artist" URL)], [notes]) for the credits without an mbid.
+
+    An entry with "credit_as" gets no link of its own: it is credited under
+    that other name until the owner decides whether they are the same act.
+    """
+    given = album.get("new_artists") or {}
+    if not isinstance(given, dict) or not all(
+            isinstance(entry, dict)
+            and all(isinstance(value, str) for value in entry.values())
+            for entry in given.values()):
+        raise ValueError("new_artists must map credit names to objects with "
+                         "text values")
+    for name, entry in given.items():
+        unknown = sorted(set(entry) - NEW_ARTIST_KEYS)
+        if unknown:
+            raise ValueError(f"new_artists {name!r}: unknown keys "
+                             + ", ".join(unknown))
+    entries = {artist_key(name): entry for name, entry in given.items()}
+    unlinked = unlinked_artists(album)
+    links, notes, linked, same_as = [], [], set(), []
+    for key, name in unlinked.items():
+        entry = entries.get(key, {})
+        other = entry.get("credit_as", "").strip()
+        if other:
+            same_as.append((name, other))
+            continue
+        sort_name = entry.get("sort_name", "").strip()
+        if not sort_name:
+            raise ValueError(f"new_artists {name!r}: needs a sort_name")
+        query = {"edit-artist.name": name, "edit-artist.sort_name": sort_name}
+        if entry.get("disambiguation"):
+            query["edit-artist.comment"] = entry["disambiguation"]
+        if entry.get("type"):
+            if entry["type"] not in ARTIST_TYPE_IDS:
+                raise ValueError(f"new_artists {name!r}: type must be one of "
+                                 + ", ".join(ARTIST_TYPE_IDS))
+            query["edit-artist.type_id"] = ARTIST_TYPE_IDS[entry["type"]]
+        query["edit-artist.edit_note"] = artist_note(album)
+        links.append((name,
+                      f"{ARTIST_ADD_URL}?{urllib.parse.urlencode(query)}"))
+        linked.add(key)
+    for name, other in same_as:
+        if artist_key(other) not in linked:
+            raise ValueError(f"new_artists {name!r}: credit_as {other!r} is "
+                             "not a credit that gets its own link")
+        notes.append(f'"{name}" has no link of its own: it is probably, but '
+                     f'not provenly, the same person as "{other}". Decide '
+                     "that before using the release form.")
+    return links, notes
+
+
+def artist_section(links, notes):
+    if not links:
+        return ""
+    items = "\n".join(
+        f'<li><a href="{html.escape(url)}" target="_blank" '
+        f'rel="noopener">Add artist: {html.escape(name)}</a></li>'
+        for name, url in links)
+    remarks = "".join(f"<p><strong>Note:</strong> {html.escape(note)}</p>\n"
+                      for note in notes)
+    return f"""<h2>Create these artists first</h2>
+<p>Each link opens MusicBrainz's "Add artist" form, filled in, in a new tab.
+Log in there first. Check that the artist is not already listed, then click
+"Enter edit" yourself.</p>
+<ul>
+{items}
+</ul>
+{remarks}<p>Then send back the link to each new artist, and use a rebuilt page
+for the release. Do not use the button below before that.</p>
+<h2>Then the release</h2>
+"""
+
+
+def render_page(fields, title, links=(), notes=()):
+    """A local HTML page whose button POSTs the fields to MusicBrainz.
+
+    Above it, a link for each artist to create first.
+    """
     inputs = "\n".join(
         f'<input type="hidden" name="{html.escape(name)}" '
         f'value="{html.escape(value)}">'
@@ -337,7 +428,7 @@ def render_page(fields, title):
 </head>
 <body>
 <h1>{heading}</h1>
-<p>This opens MusicBrainz's "Add release" form, already filled in. Nothing is
+{artist_section(links, notes)}<p>This opens MusicBrainz's "Add release" form, already filled in. Nothing is
 saved until you check every field there and click "Enter edit" yourself.</p>
 <form action="{RELEASE_ADD_URL}" method="post" enctype="multipart/form-data" accept-charset="utf-8">
 {inputs}
@@ -773,9 +864,11 @@ def main(argv=None):
                 sys.exit(1)
             return
         if args.command == "page":
-            text = render_page(seed_fields(album), album["title"])
+            fields = seed_fields(album)
             if not args.force:
                 require_clear_check(album)
+            text = render_page(fields, album["title"],
+                               *new_artist_links(album))
         # "x": a draft must not wipe an album.json someone has researched.
         mode = "x" if args.command == "draft" else "w"
         with args.output.open(mode, encoding="utf-8") as output:

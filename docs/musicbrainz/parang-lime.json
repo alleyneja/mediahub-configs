@@ -30,6 +30,71 @@
     "https://musicbrainz.org/release/1025826a-6d98-49ec-9555-ba4834f97f2e"
   ],
   "needs_review": [],
+  "new_artists": {
+    "La Divina Pastora": {
+      "sort_name": "Divina Pastora, La",
+      "disambiguation": "Trinidad parang"
+    },
+    "Los Alumnos de San Juan": {
+      "sort_name": "Alumnos de San Juan, Los",
+      "disambiguation": "Trinidad parang"
+    },
+    "Les Colores de Navidad": {
+      "sort_name": "Colores de Navidad, Les",
+      "disambiguation": "Trinidad parang"
+    },
+    "Rebuscar": {
+      "sort_name": "Rebuscar",
+      "disambiguation": "Trinidad parang"
+    },
+    "Los Parranderos de UWI": {
+      "sort_name": "Parranderos de UWI, Los",
+      "disambiguation": "Trinidad parang"
+    },
+    "Los Tocadores": {
+      "sort_name": "Tocadores, Los",
+      "disambiguation": "Trinidad parang"
+    },
+    "Los Buenos Parranderos": {
+      "sort_name": "Buenos Parranderos, Los",
+      "disambiguation": "Trinidad parang"
+    },
+    "Sotero": {
+      "credit_as": "Sotero Gomez"
+    },
+    "Domingo Gomez": {
+      "sort_name": "Gomez, Domingo",
+      "disambiguation": "Trinidad parang"
+    },
+    "Los Pastores": {
+      "sort_name": "Pastores, Los",
+      "disambiguation": "Trinidad parang"
+    },
+    "Sylvestre Mata": {
+      "sort_name": "Mata, Sylvestre",
+      "disambiguation": "Trinidad parang"
+    },
+    "Papa Ghun": {
+      "sort_name": "Papa Ghun",
+      "disambiguation": "Trinidad parang"
+    },
+    "Sotero Gomez": {
+      "sort_name": "Gomez, Sotero",
+      "disambiguation": "Trinidad parang"
+    },
+    "Los Alcaran": {
+      "sort_name": "Alcaran, Los",
+      "disambiguation": "Trinidad parang"
+    },
+    "Paramininos": {
+      "sort_name": "Paramininos",
+      "disambiguation": "Trinidad parang"
+    },
+    "Damien Joseph": {
+      "sort_name": "Joseph, Damien",
+      "disambiguation": "Trinidad parang"
+    }
+  },
   "tracks": [
     {
       "number": "1",
@@ -218,8 +283,8 @@
     "05748766-91dc-4f72-9c64-365f33ac71e1"
   ],
   "check": {
-    "result": "clear",
-    "time": "2026-12-31T20:47:01.905942+00:00",
-    "hash": "3ed7c03dd65a9a73324d244b7be2232d5d9a64c38a9d4ec0da31d0d404e2e8e0"
+    "result": "possible-duplicate",
+    "time": "2026-12-31T23:53:50.557658+00:00",
+    "hash": "0fee167399b3d771fa998818dfce9bd6bf0ffc72af8a6c7171804f956166826e"
   }
 }

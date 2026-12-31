@@ -25,6 +25,9 @@ ALBUM = {
     "year": "2010",
     "sources": ["https://example.com/a?x=1&y=2", "https://example.org/b"],
     "needs_review": [],
+    "new_artists": {"La Divina Pastora": {
+        "sort_name": "Divina Pastora, La",
+        "disambiguation": "Trinidad parang"}},
     "tracks": [{"number": "1", "title": "Anisiedad", "length_ms": 301567,
                 "artist_credits": [{"name": "La Divina Pastora"}]}],
 }
@@ -316,12 +319,89 @@ class DraftTest(unittest.TestCase):
             self.draft({})
 
 
+PALMA = {"sort_name": "Divina Pastora, La",
+         "disambiguation": "Trinidad parang"}
+
+
+def links(page):
+    return [(attrs, dict(urllib.parse.parse_qsl(
+                urllib.parse.urlsplit(attrs["href"]).query)))
+            for tag, attrs in FormParser(page).tags if tag == "a"]
+
+
+class ArtistLinkTest(unittest.TestCase):
+    def data(self, names, new_artists, **changes):
+        tracks = [{"title": "T", "artist_credits": [{"name": n}]}
+                  for n in names]
+        return album(tracks=tracks, new_artists=new_artists, **changes)
+
+    def page(self, data):
+        return mb_seed.render_page(mb_seed.seed_fields(data), data["title"],
+                                   *mb_seed.new_artist_links(data))
+
+    def test_one_prefilled_link_per_unlinked_credit(self):
+        data = self.data(["La Divina Pastora", "La Divina Pastora"],
+                         {"La Divina Pastora": PALMA}, barcode="602707860088")
+        page = self.page(data)
+        [(attrs, query)] = links(page)  # Various Artists has an mbid
+        self.assertTrue(attrs["href"].startswith(
+            "https://musicbrainz.org/artist/create?"))
+        self.assertEqual(attrs["target"], "_blank")
+        note = query.pop("edit-artist.edit_note")
+        self.assertEqual(query, {
+            "edit-artist.name": "La Divina Pastora",
+            "edit-artist.sort_name": "Divina Pastora, La",
+            "edit-artist.comment": "Trinidad parang"})
+        for text in ("Parang Lime", "602707860088", "Claude (AI)",
+                     "reviewed", *ALBUM["sources"]):
+            self.assertIn(text, note)
+        self.assertLess(page.index("/artist/create"), page.index("<form"))
+        self.assertIn("Create these artists first", page)
+        self.assertNotIn("<script", page)
+
+    def test_type(self):
+        data = self.data(["A"], {"A": {**PALMA, "type": "group"}})
+        [(_, query)] = links(self.page(data))
+        self.assertEqual(query["edit-artist.type_id"], "2")
+        with self.assertRaisesRegex(ValueError, "type"):
+            self.page(self.data(["A"], {"A": {**PALMA, "type": "band"}}))
+
+    def test_missing_sort_name_is_an_error(self):
+        for new in ({}, {"A": {"disambiguation": "x"}}):
+            with self.assertRaisesRegex(ValueError, "sort_name"):
+                self.page(self.data(["A"], new))
+
+    def test_mistyped_entry_key_rejected(self):
+        with self.assertRaisesRegex(ValueError, "disambig"):
+            self.page(self.data(["A"], {"A": {"sort_name": "A",
+                                             "disambig": "x"}}))
+
+    def test_credit_as_gives_a_note_instead_of_a_link(self):
+        data = self.data(["Sotero", "Sotero Gomez"], {
+            "Sotero": {"credit_as": "Sotero Gomez"},
+            "Sotero Gomez": {"sort_name": "Gomez, Sotero",
+                             "disambiguation": "Trinidad parang"}})
+        page = self.page(data)
+        [(_, query)] = links(page)
+        self.assertEqual(query["edit-artist.name"], "Sotero Gomez")
+        self.assertIn("probably, but not provenly, the same", page)
+
+    def test_credit_as_must_name_a_linked_entry(self):
+        with self.assertRaisesRegex(ValueError, "credit_as"):
+            self.page(self.data(["A"], {"A": {"credit_as": "Nobody"}}))
+
+    def test_no_unlinked_artists_no_section(self):
+        data = album(tracks=[{"title": "T"}])
+        self.assertNotIn("Create these artists", self.page(data))
+
+
 class CliTest(unittest.TestCase):
     def test_page_command(self):
         with tempfile.TemporaryDirectory() as tmp:
             src, out = Path(tmp) / "album.json", Path(tmp) / "page.html"
             src.write_text(json.dumps(checked(ALBUM)), encoding="utf-8")
             mb_seed.main(["page", str(src), "-o", str(out)])
+            self.assertIn("/artist/create?", out.read_text(encoding="utf-8"))
             self.assertIn(("name", "Parang Lime"),
                           FormParser(out.read_text(encoding="utf-8")).inputs)
             out.unlink()
