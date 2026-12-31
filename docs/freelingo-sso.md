@@ -21,4 +21,7 @@ Then restore the upstream image lines in the compose file. Pre-change dump:
 
 ## Settings to revisit
 `OIDC_LINK_BY_EMAIL` is for linking the first accounts. Turn it off once Jay and Maria are linked.
-`OIDC_AUTO_REGISTER=true` lets any Authentik user get their own account.
+`OIDC_AUTO_REGISTER` is off until Jay's account is linked, so a first click cannot create a duplicate.
+When on, any Authentik user gets their own account.
+`ALLOW_REGISTRATION=false` (in r9's `.env`) since 2026-12-31: with open sign-up someone could register
+another person's email first and be linked to their sign-in.
