@@ -510,10 +510,11 @@ class Findings:
         if unreadable:
             self.unknown = True
             print(f"could not read some results for {what}")
-        if found.truncated and read_all:
-            print(f"list of {what} truncated: only the first {len(found)} "
-                  "results were read")
-            if not hits:
+        if found.truncated:
+            read = ("page was" if pages == 1
+                    else f"{len(found)} results were")
+            print(f"list of {what} truncated: only the first {read} read")
+            if read_all and not hits:
                 self.unknown = True
 
     def verdict(self):
@@ -554,9 +555,11 @@ def check(album):
     for entity, field in (("release-group", "releasegroup"),
                           ("release", "release")):
         query = f"{field}:{phrase(main_title(title))}"
-        if scope:
-            query += f" AND {scope}"
+        # Unscoped too: an existing entry may be credited differently.
         findings.search(entity, query, f"{entity}s by title", titled(entity))
+        if scope:
+            findings.search(entity, f"{query} AND {scope}",
+                            f"the artist's {entity}s by title", titled(entity))
     if scope:
         # Compared here, because MusicBrainz's word splitting misses variants.
         findings.search("release-group", scope, "the artist's release-groups",

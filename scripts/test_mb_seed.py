@@ -635,10 +635,12 @@ class QueryTest(Net):
         mb_seed.check(album(title="Songs", artist_credits=self.OWN,
                             tracks=[]))
         scope = f'(arid:{RG} OR artist:"Solo")'
-        self.assertEqual(self.searched("release-group"),
-                         [f'releasegroup:"Songs" AND {scope}', scope])
+        self.assertEqual(
+            self.searched("release-group"),
+            ['releasegroup:"Songs"', f'releasegroup:"Songs" AND {scope}',
+             scope])
         self.assertEqual(self.searched("release"),
-                         [f'release:"Songs" AND {scope}'])
+                         ['release:"Songs"', f'release:"Songs" AND {scope}'])
         self.assertEqual(self.searched("artist"),
                          ['artist:"Solo" OR alias:"Solo"'])
 
@@ -660,6 +662,21 @@ class QueryTest(Net):
             title="Don\u2019t Stop", artist_credits=[{"mbid": RG}],
             tracks=[])), "possible-duplicate")
 
+    def test_same_title_under_another_artist_is_found(self):
+        for entity, field in (("release-group", "releasegroup"),
+                              ("release", "release")):
+            with self.subTest(entity=entity):
+                def reply(url):
+                    query = urllib.parse.parse_qs(
+                        urllib.parse.urlsplit(url).query)["query"][0]
+                    if query == f'{field}:"Songs"':
+                        return found(entity, "Songs")
+                    return self.answers[url.split("/ws/2/")[1].split("?")[0]]
+                self.reply = reply
+                self.assertEqual(mb_seed.check(album(
+                    title="Songs", artist_credits=self.OWN, tracks=[])),
+                    "possible-duplicate")
+
     def test_looser_various_artists_query_can_find_a_match(self):
         def reply(url):
             if "releasegroup%3A%28" in url:
@@ -669,6 +686,17 @@ class QueryTest(Net):
         self.reply = reply
         self.assertEqual(mb_seed.check(album(tracks=[])),
                          "possible-duplicate")
+        self.assertIn("only the first page", self.output.getvalue())
+
+    def test_looser_query_truncated_without_a_match_says_so(self):
+        def reply(url):
+            if "releasegroup%3A%28" in url:
+                return listing("release-group",
+                               {"id": RG, "title": "Other"}, count=900)
+            return self.answers[url.split("/ws/2/")[1].split("?")[0]]
+        self.reply = reply
+        self.assertEqual(mb_seed.check(album(tracks=[])), "clear")
+        self.assertIn("only the first page", self.output.getvalue())
 
     def test_barcode_hit_is_a_duplicate_whatever_its_title(self):
         def reply(url):
