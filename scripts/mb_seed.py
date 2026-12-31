@@ -48,6 +48,11 @@ VARIOUS = "Various Artists"
 VARIOUS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377"
 AUDIO_SUFFIXES = {".aac", ".aiff", ".alac", ".flac", ".m4a", ".mp3", ".ogg",
                   ".opus", ".wav", ".wma"}
+# Every top-level key of album.json: a mistyped one must not be silently dropped.
+ALBUM_KEYS = {"title", "types", "status", "artist_credits", "year", "month",
+              "day", "country", "label", "label_mbid", "barcode", "format",
+              "different_artists", "sources", "needs_review", "tracks",
+              "check"}  # "check" is written by the "check" command
 # Signs that one tag may name several artists. A person decides; never split here.
 COMBINED_ARTIST = re.compile(
     r"[,;&]| / |\b(?:feat|ft|featuring)\b| (?:and|y|x|\+|vs\.?|with) ", re.I)
@@ -217,6 +222,47 @@ def credit_fields(prefix, credits, where):
     return fields
 
 
+def as_uuid(value, key):
+    try:
+        if not isinstance(value, str):
+            raise ValueError
+        return str(uuid.UUID(value))
+    except ValueError:
+        raise ValueError(f"{key}: {value!r} is not an MBID") from None
+
+
+def different_artists(album):
+    """Artist ids a person has confirmed are other acts with a name of ours."""
+    ids = album.get("different_artists", [])
+    if not isinstance(ids, list):
+        raise ValueError("different_artists must be a list of artist MBIDs")
+    return {as_uuid(i, "different_artists") for i in ids}
+
+
+def check_keys(album):
+    unknown = sorted(set(album) - ALBUM_KEYS)
+    if unknown:
+        raise ValueError("unknown album keys: " + ", ".join(unknown))
+
+
+def date_part(album, key, highest):
+    """album[key] as a number from 1 to highest, or None if absent."""
+    value = album.get(key)
+    if value is None or value == "":
+        return None
+    if (type(value) not in (int, str) or not str(value).isdecimal()
+            or not 1 <= int(value) <= highest):
+        raise ValueError(f"{key} must be a number from 1 to {highest}")
+    return int(value)
+
+
+def barcode_digits(barcode):
+    digits = re.sub(r"\D", "", str(barcode))
+    if not digits:
+        raise ValueError("barcode has no digits")
+    return digits
+
+
 def edit_note(sources):
     return ("Prepared by Claude (AI). The submitter reviewed it before "
             "submitting.\n\nSources:\n" + "\n".join(sources))
@@ -224,6 +270,8 @@ def edit_note(sources):
 
 def seed_fields(album):
     """Form fields for an album. Raises ValueError if it is not ready."""
+    check_keys(album)
+    different_artists(album)  # validated only; MusicBrainz is not sent these
     if album.get("needs_review"):
         raise ValueError("needs_review is not empty:\n- "
                          + "\n- ".join(album["needs_review"]))
@@ -252,10 +300,15 @@ def seed_fields(album):
     for release_type in types:
         add("type", release_type)
     add("status", album.get("status"))
-    add("barcode", album.get("barcode"))
+    if album.get("barcode"):
+        add("barcode", barcode_digits(album["barcode"]))
     add("events.0.date.year", album.get("year"))
+    add("events.0.date.month", date_part(album, "month", 12))
+    add("events.0.date.day", date_part(album, "day", 31))
     add("events.0.country", album.get("country"))
     add("labels.0.name", album.get("label"))
+    if album.get("label_mbid"):
+        add("labels.0.mbid", as_uuid(album["label_mbid"], "label_mbid"))
     fields += credit_fields("", album.get("artist_credits") or [], "release")
     add("mediums.0.format", album.get("format"))
     for index, track in enumerate(album["tracks"]):
@@ -435,9 +488,7 @@ def loose_terms(title):
 
 
 def barcode_query(barcode):
-    digits = re.sub(r"\D", "", str(barcode))
-    if not digits:
-        raise ValueError("barcode has no digits")
+    digits = barcode_digits(barcode)
     # A 12-digit UPC is also stored as a 13-digit EAN with a leading zero.
     forms = [digits]
     if len(digits) == 12:
@@ -464,12 +515,16 @@ def describe(entity, item):
             f"https://musicbrainz.org/{entity}/{item.get('id')}")
 
 
-def describe_artist(name, item):
-    """A line if this search result is the named artist, else None."""
+def describe_artist(name, item, ignored=frozenset()):
+    """A line if this search result is the named artist, else None.
+
+    ignored: ids of other acts with the same name.
+    """
     aliases = item.get("aliases") if isinstance(item, dict) else None
     names = [readable(item, "name"),
              *(readable(alias, "name") for alias in aliases or [])]
-    if artist_key(name) not in map(artist_key, names):
+    if (artist_key(name) not in map(artist_key, names)
+            or item.get("id") in ignored):
         return None
     about = item.get("disambiguation")
     return (f"existing artist for {name!r}: {item['name']}"
@@ -531,6 +586,8 @@ def check(album):
     title = album.get("title")
     if not isinstance(title, str) or not title.strip():
         raise ValueError("title is required")
+    check_keys(album)
+    ignored = different_artists(album)
     artists = unlinked_artists(album)
     credits = album.get("artist_credits") or []
     scope = artist_scope(credits)
@@ -576,7 +633,7 @@ def check(album):
         findings.search("artist",
                         f"artist:{phrase(short)} OR alias:{phrase(short)}",
                         f"for artist {name!r}",
-                        lambda item: describe_artist(name, item))
+                        lambda item: describe_artist(name, item, ignored))
 
     return findings.verdict()
 

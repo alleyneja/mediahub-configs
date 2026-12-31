@@ -917,5 +917,102 @@ class StatusTest(Net):
         self.assertEqual(self.requests, [])
 
 
+OTHER = "33333333-3333-3333-3333-333333333333"
+
+
+class DifferentArtistsTest(Net):
+    def artists(self, *ids, **extra):
+        self.answers["artist"] = listing(
+            "artist", *[{"id": i, "name": "La Divina Pastora"} for i in ids],
+            **extra)
+
+    def test_listed_id_is_ignored(self):
+        self.artists(RG)
+        for listed in (RG, RG.upper()):
+            with self.subTest(listed=listed):
+                self.assertEqual(mb_seed.check(
+                    album(different_artists=[listed])), "clear")
+
+    def test_new_same_name_artist_still_blocks(self):
+        self.artists(RG, OTHER)
+        self.assertEqual(mb_seed.check(album(different_artists=[RG])),
+                         "possible-duplicate")
+        self.assertIn(f"/artist/{OTHER}", self.output.getvalue())
+        self.assertNotIn(f"/artist/{RG}", self.output.getvalue())
+
+    def test_release_release_group_and_barcode_matches_still_block(self):
+        for entity, title, extra in (
+                ("release-group", "Parang Lime", {}),
+                ("release", "Parang Lime", {}),
+                ("release", "Else", {"barcode": "5012345678900"})):
+            with self.subTest(entity=entity, extra=extra):
+                self.answers = {**EMPTY, entity: found(entity, title)}
+                self.assertEqual(mb_seed.check(album(
+                    different_artists=[RG], **extra)), "possible-duplicate")
+
+    def test_failed_search_still_blocks(self):
+        self.answers["artist"] = http_error(503)
+        self.assertEqual(mb_seed.check(album(different_artists=[RG])),
+                         "unknown")
+
+    def test_truncated_search_still_blocks(self):
+        self.artists(RG, count=900)
+        self.assertEqual(mb_seed.check(album(different_artists=[RG])),
+                         "unknown")
+
+    def test_must_be_a_list_of_uuids(self):
+        for value in (RG, ["nope"], [5], [None], {RG: 1}):
+            for action in (mb_seed.check, mb_seed.seed_fields):
+                with self.subTest(value=value, action=action.__name__), \
+                        self.assertRaisesRegex(ValueError, "different_artists"):
+                    action(album(different_artists=value))
+
+    def test_not_sent_to_musicbrainz(self):
+        self.assertEqual(mb_seed.seed_fields(album(different_artists=[RG])),
+                         mb_seed.seed_fields(album()))
+
+
+class AlbumKeysTest(Net):
+    def test_date_and_label_mbid(self):
+        fields = mb_seed.seed_fields(album(month=3, day="15", label_mbid=RG))
+        for pair in [("events.0.date.month", "3"),
+                     ("events.0.date.day", "15"), ("labels.0.mbid", RG)]:
+            self.assertIn(pair, fields)
+        keys = [k for k, _ in mb_seed.seed_fields(album())]
+        for absent in ("events.0.date.month", "events.0.date.day",
+                       "labels.0.mbid"):
+            self.assertNotIn(absent, keys)
+
+    def test_bad_values_rejected(self):
+        for key, value in (("month", 13), ("month", 0), ("month", "March"),
+                           ("day", 32), ("day", 1.5), ("day", True),
+                           ("label_mbid", "x"), ("label_mbid", 5)):
+            with self.subTest(key=key, value=value), \
+                    self.assertRaisesRegex(ValueError, key):
+                mb_seed.seed_fields(album(**{key: value}))
+
+    def test_barcode_sent_as_digits(self):
+        fields = mb_seed.seed_fields(album(barcode="0 12345-67890 5"))
+        self.assertIn(("barcode", "012345678905"), fields)
+        with self.assertRaisesRegex(ValueError, "barcode"):
+            mb_seed.seed_fields(album(barcode="n/a"))
+
+    def test_unknown_key_rejected(self):
+        for action in (mb_seed.check, mb_seed.seed_fields):
+            with self.subTest(action=action.__name__), \
+                    self.assertRaisesRegex(ValueError, "lable"):
+                action(album(lable="X"))
+
+    def test_keys_the_tool_writes_are_accepted(self):
+        mb_seed.seed_fields(checked(ALBUM))
+
+    def test_committed_albums_have_only_known_keys(self):
+        folder = Path(__file__).resolve().parent.parent / "docs/musicbrainz"
+        for path in folder.glob("*.json"):
+            with self.subTest(path=path.name):
+                mb_seed.seed_fields(
+                    json.loads(path.read_text(encoding="utf-8")))
+
+
 if __name__ == "__main__":
     unittest.main()
