@@ -210,5 +210,16 @@
         }
       ]
     }
-  ]
+  ],
+  "different_artists": [
+    "c3568bde-0326-4255-8184-6f14441c7a29",
+    "d7f80632-a317-4e70-b4c5-b7efbdb8f9dc",
+    "a2e37b89-f96c-4ac9-9ab9-0b2dbcd91b86",
+    "05748766-91dc-4f72-9c64-365f33ac71e1"
+  ],
+  "check": {
+    "result": "clear",
+    "time": "2026-12-31T20:47:01.905942+00:00",
+    "hash": "3ed7c03dd65a9a73324d244b7be2232d5d9a64c38a9d4ec0da31d0d404e2e8e0"
+  }
 }
