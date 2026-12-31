@@ -98,6 +98,40 @@ class SeedFieldsTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 mb_seed.seed_fields(album(**change))
 
+    def test_missing_join_rejected(self):
+        two = [{"name": "A"}, {"name": "B"}]
+        track = {"title": "T", "artist_credits": two}
+        for change in ({"artist_credits": two}, {"tracks": [track]},
+                       {"artist_credits": [{"name": "A", "join": ""},
+                                           {"name": "B"}]}):
+            with self.subTest(change=change), \
+                    self.assertRaisesRegex(ValueError, "join"):
+                mb_seed.seed_fields(album(**change))
+
+    def test_every_track_needs_a_title(self):
+        good = {"title": "T"}
+        for bad in ({}, {"title": ""}, {"title": "  "}, {"title": 5}, "T"):
+            with self.subTest(bad=bad), \
+                    self.assertRaisesRegex(ValueError, "title"):
+                mb_seed.seed_fields(album(tracks=[good, bad, good]))
+
+    def test_types_must_be_a_list_of_strings(self):
+        for types in ("album", {"album": 1}, [1]):
+            with self.subTest(types=types), \
+                    self.assertRaisesRegex(ValueError, "types"):
+                mb_seed.seed_fields(album(types=types))
+
+    def test_non_string_credit_values_rejected(self):
+        for credits in ([{"name": 5}], [{"name": "A", "mbid": ["x"]}],
+                        [{"name": "A", "join": 1}, {"name": "B"}],
+                        ["A"], "A", {"name": "A"}):
+            for change in ({"artist_credits": credits},
+                           {"tracks": [{"title": "T",
+                                        "artist_credits": credits}]}):
+                with self.subTest(change=change), \
+                        self.assertRaisesRegex(ValueError, "artist_credits"):
+                    mb_seed.seed_fields(album(**change))
+
 
 class PageTest(unittest.TestCase):
     def test_escaping(self):
@@ -132,11 +166,14 @@ def tags(number, **extra):
 
 
 class DraftTest(unittest.TestCase):
-    def draft(self, files, parent="Various Artists", durations=None):
-        """files: {filename: tag dict}."""
+    def draft(self, files, parent="Various Artists", durations=None,
+              streams=None):
+        """files: {filename: tag dict}. streams: added to every probe."""
         def fake_run(cmd, **kwargs):
             name = Path(cmd[-1]).name
             data = {"format": {"tags": files[name]}}
+            if streams:
+                data["streams"] = streams
             duration = (durations or {}).get(name, "301.567007")
             if duration:
                 data["format"]["duration"] = duration
@@ -162,13 +199,15 @@ class DraftTest(unittest.TestCase):
         self.assertEqual([t["number"] for t in result["tracks"]],
                          [str(n) for n in range(1, 11)])
         self.assertFlagged(result, "Sotero, Domingo Gomez")
-        self.assertEqual(len(result["needs_review"]), 1)
+        self.assertEqual(len(result["needs_review"]), 2)  # plus the year
         self.assertEqual(result["tracks"][9]["artist_credits"],
                          [{"name": "Sotero, Domingo Gomez"}])
 
     def test_various_artists_values(self):
         result = self.draft({"1.m4a": tags(1, album_artist="Various Artists")})
-        self.assertEqual(result, {
+        self.assertEqual(len(result["needs_review"]), 1)
+        self.assertFlagged(result, "year 2010")
+        self.assertEqual({**result, "needs_review": []}, {
             "title": "The Album",
             "artist_credits": [{"name": "Various Artists", "mbid": VA}],
             "types": ["album", "compilation"],
@@ -185,7 +224,7 @@ class DraftTest(unittest.TestCase):
                             parent="Solo")
         self.assertEqual(result["artist_credits"], [{"name": "Solo"}])
         self.assertNotIn("types", result)
-        self.assertEqual(result["needs_review"], [])
+        self.assertEqual(len(result["needs_review"]), 1)  # the year
 
     def test_missing_tags_flagged_not_invented(self):
         result = self.draft(
@@ -216,6 +255,47 @@ class DraftTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "disc"):
             self.draft({"1.m4a": tags(1, disc="2/2")})
 
+    def test_disc_total_above_one_refused(self):
+        for extra in ({"disc": "1/2"}, {"disctotal": "2"},
+                      {"totaldiscs": "3"}, {"disc": "1", "DISCTOTAL": "2"}):
+            with self.subTest(extra=extra), \
+                    self.assertRaisesRegex(ValueError, "disc"):
+                self.draft({"1.m4a": tags(1, **extra)})
+
+    def test_single_disc_totals_accepted(self):
+        result = self.draft({"1.m4a": tags(1, disc="1/1", disctotal="1")})
+        self.assertEqual(len(result["tracks"]), 1)
+
+    def test_only_audio_stream_tags_used(self):
+        cover = {"codec_type": "video", "tags": {"title": "Cover"}}
+        audio = {"codec_type": "audio", "tags": {"title": "From audio"}}
+        files = {"1.ogg": tags(1, title=None)}
+        result = self.draft(files, streams=[audio, cover])
+        self.assertEqual(result["tracks"][0]["title"], "From audio")
+        result = self.draft(files, streams=[cover])
+        self.assertNotIn("title", result["tracks"][0])
+
+    def test_probe_command(self):
+        done = subprocess.CompletedProcess([], 0, "{}", "")
+        with mock.patch.object(mb_seed.subprocess, "run",
+                               return_value=done) as run:
+            mb_seed.probe("x.m4a")
+        self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
+        self.assertIn("stream=codec_type", " ".join(run.call_args.args[0]))
+
+    def test_combined_artist_words_flagged(self):
+        for joiner in (" and ", " y ", " x ", " + ", " vs ", " vs. ",
+                       " with ", " X "):
+            name = f"Ana{joiner}Beto"
+            with self.subTest(joiner=joiner):
+                self.assertFlagged(
+                    self.draft({"1.m4a": tags(1, artist=name)}), repr(name))
+
+    def test_words_inside_names_not_flagged(self):
+        result = self.draft(
+            {"1.m4a": tags(1, artist="Andy Yancey Xavier Withers")})
+        self.assertEqual(len(result["needs_review"]), 1)  # the year
+
     def test_no_audio_refused(self):
         with self.assertRaises(ValueError):
             self.draft({})
@@ -235,6 +315,17 @@ class CliTest(unittest.TestCase):
                 mb_seed.main(["page", str(src), "-o", str(out)])
             self.assertIn("sources", str(caught.exception))
             self.assertFalse(out.exists())
+
+    def test_draft_refuses_to_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "album.json"
+            out.write_text("researched", encoding="utf-8")
+            with mock.patch.object(mb_seed, "draft",
+                                   return_value={"needs_review": []}):
+                with self.assertRaises(SystemExit) as caught:
+                    mb_seed.main(["draft", tmp, "-o", str(out)])
+            self.assertIn("exists", str(caught.exception))
+            self.assertEqual(out.read_text(encoding="utf-8"), "researched")
 
 
 if __name__ == "__main__":

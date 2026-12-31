@@ -22,19 +22,23 @@ VARIOUS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377"
 AUDIO_SUFFIXES = {".aac", ".aiff", ".alac", ".flac", ".m4a", ".mp3", ".ogg",
                   ".opus", ".wav", ".wma"}
 # Signs that one tag may name several artists. A person decides; never split here.
-COMBINED_ARTIST = re.compile(r"[,;&]| / |\b(?:feat|ft|featuring)\b", re.I)
+COMBINED_ARTIST = re.compile(
+    r"[,;&]| / |\b(?:feat|ft|featuring)\b| (?:and|y|x|\+|vs\.?|with) ", re.I)
 
 
 def probe(path):
     """Return (tags with lower-case keys, length in ms or None)."""
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-of", "json", "-show_entries",
-         "format=duration:format_tags:stream_tags", str(path)],
-        capture_output=True, text=True, check=True)
+         "format=duration:format_tags:stream=codec_type:stream_tags",
+         str(path)],
+        capture_output=True, encoding="utf-8", check=True)
     data = json.loads(result.stdout)
     tags = {}
     # Ogg and Opus keep their tags on the stream, most others on the container.
-    for source in [*data.get("streams", []), data.get("format", {})]:
+    # Other streams (cover art) have their own titles, so only audio counts.
+    audio = [s for s in data.get("streams", []) if s.get("codec_type") == "audio"]
+    for source in [*audio, data.get("format", {})]:
         for key, value in source.get("tags", {}).items():
             if value.strip():
                 tags[key.lower()] = value.strip()
@@ -45,6 +49,15 @@ def probe(path):
 def leading_int(value):
     match = re.match(r"\s*(\d+)", value or "")
     return int(match.group(1)) if match else None
+
+
+def is_multi_disc(tags):
+    """True if a disc number or disc total in the tags is above one."""
+    disc = tags.get("disc", "")
+    total = re.search(r"/\s*(\d+)", disc)
+    values = (disc, total.group(1) if total else None,
+              tags.get("disctotal"), tags.get("totaldiscs"))
+    return any((leading_int(value) or 0) > 1 for value in values)
 
 
 def year_of(tags):
@@ -77,7 +90,7 @@ def draft(folder):
     if not paths:
         raise ValueError(f"no audio files in {folder}")
     files = [(path, *probe(path)) for path in paths]
-    if any((leading_int(tags.get("disc")) or 1) > 1 for _, tags, _ in files):
+    if any(is_multi_disc(tags) for _, tags, _ in files):
         raise ValueError("more than one disc: multi-disc albums are not supported")
     files.sort(key=lambda f: (leading_int(f[1].get("track")) is None,
                               leading_int(f[1].get("track")) or 0, f[0].name))
@@ -143,11 +156,24 @@ def draft(folder):
     year = shared((year_of(t) for _, t, _ in files), "date tag", review)
     if year:
         album["year"] = year
+        review.append(f"year {year} comes from the file tags, which may give an "
+                      "upload or reissue date: confirm it against a source")
 
     return {**album, "sources": [], "needs_review": review, "tracks": tracks}
 
 
-def credit_fields(prefix, credits):
+def credit_fields(prefix, credits, where):
+    if not isinstance(credits, list) or not all(
+            isinstance(c, dict) and all(
+                isinstance(c.get(key) or "", str)
+                for key in ("mbid", "name", "join"))
+            for c in credits):
+        raise ValueError(f"{where}: artist_credits must be a list of objects "
+                         "with text values")
+    # Without a join phrase MusicBrainz runs the names together ("AB").
+    if not all(c.get("join") for c in credits[:-1]):
+        raise ValueError(f'{where}: every artist credit but the last needs a '
+                         '"join" such as " & "')
     fields = []
     for index, credit in enumerate(credits):
         base = f"{prefix}artist_credit.names.{index}."
@@ -177,6 +203,13 @@ def seed_fields(album):
         raise ValueError("sources must be a non-empty list of URLs")
     if not album.get("title") or not album.get("tracks"):
         raise ValueError("title and tracks are required")
+    for position, track in enumerate(album["tracks"], 1):
+        title = track.get("title") if isinstance(track, dict) else None
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError(f"track {position} needs a title")
+    types = album.get("types") or []
+    if not isinstance(types, list) or not all(isinstance(t, str) for t in types):
+        raise ValueError('types must be a list, such as ["album"]')
 
     fields = []
 
@@ -185,21 +218,22 @@ def seed_fields(album):
             fields.append((key, str(value)))
 
     add("name", album["title"])
-    for release_type in album.get("types", []):
+    for release_type in types:
         add("type", release_type)
     add("status", album.get("status"))
     add("barcode", album.get("barcode"))
     add("events.0.date.year", album.get("year"))
     add("events.0.country", album.get("country"))
     add("labels.0.name", album.get("label"))
-    fields += credit_fields("", album.get("artist_credits", []))
+    fields += credit_fields("", album.get("artist_credits") or [], "release")
     add("mediums.0.format", album.get("format"))
     for index, track in enumerate(album["tracks"]):
         prefix = f"mediums.0.track.{index}."
         add(prefix + "name", track.get("title"))
         add(prefix + "number", track.get("number"))
         add(prefix + "length", track.get("length_ms"))
-        fields += credit_fields(prefix, track.get("artist_credits", []))
+        fields += credit_fields(prefix, track.get("artist_credits") or [],
+                                f"track {index + 1}")
     add("edit_note", edit_note(sources))
     return fields
 
@@ -247,7 +281,10 @@ def main(argv=None):
         else:
             album = json.loads(args.album.read_text(encoding="utf-8"))
             text = render_page(seed_fields(album), album["title"])
-        args.output.write_text(text, encoding="utf-8")
+        # "x": a draft must not wipe an album.json someone has researched.
+        mode = "x" if args.command == "draft" else "w"
+        with args.output.open(mode, encoding="utf-8") as output:
+            output.write(text)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"error: {error}")
 
