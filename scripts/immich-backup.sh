@@ -32,7 +32,7 @@ log "start"
 
 # 1. database dump
 TMP=$(mktemp -p "$BACKUP_DIR" .dump.XXXXXX)
-if docker exec immich-postgres pg_dump --clean --if-exists --dbname=immich --username=immich | gzip > "$TMP" \
+if docker exec immich-postgres pg_dump --clean --if-exists --dbname=immich --username=immich | gzip --rsyncable > "$TMP" \
    && gzip -t "$TMP" && [ "$(stat -c %s "$TMP")" -gt 1000000 ]; then
   mv "$TMP" "$BACKUP_DIR/immich-db-$(date +%Y%m%d-%H%M%S).sql.gz"
   find "$BACKUP_DIR" -name "immich-db-*.sql.gz" -mtime "+$KEEP_DAYS" -delete

@@ -109,8 +109,17 @@ def warn(msg):
     print(f"WARNING: {msg}", file=sys.stderr)
 
 
+# Minecraft server programs and libraries are re-downloaded by Pterodactyl's "Reinstall"; worlds,
+# plugins, packs and config are kept. Left out to keep the off-site backup within Google Drive.
+PTERO_SKIP = {"bedrock_server", "server.jar", "libraries", "versions"}
+
+
 def keep(info):
     parts = info.name.split("/")
+    if parts[:2] == ["srv", "pterodactyl"] and len(parts) == 4 and parts[3] in PTERO_SKIP:
+        return None
+    if parts[:2] == ["srv", "pterodactyl"] and ".paper-remapped" in parts:
+        return None
     if info.isdir() and parts[-1] in SKIP_DIRS:
         return None
     return info if (info.isreg() or info.isdir() or info.issym()) else None
@@ -158,6 +167,12 @@ def emit(host):
                 src = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=60)
                 dst = sqlite3.connect(copy)
                 src.backup(dst)
+                if path.endswith("/uptime-kuma/kuma.db"):
+                    # Check history is most of this file and not needed for a rebuild.
+                    # This edits the temporary copy only; monitors and settings stay.
+                    dst.execute("DELETE FROM heartbeat")
+                    dst.commit()
+                    dst.execute("VACUUM")
                 dst.close()
                 src.close()
                 tar.add(copy, arcname=path.lstrip("/"))
