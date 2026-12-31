@@ -73,7 +73,9 @@ heartbeat() {  # $1 = up|down, $2 = message
 
 if run_restic backup "${present[@]}" --tag "$SNAP_NAME" >> "$LOG" 2>&1; then
   log "backup ok"
-  run_restic forget --keep-daily "$KEEP_DAILY" --keep-monthly "$KEEP_MONTHLY" --prune >> "$LOG" 2>&1
+  # --group-by host is deliberate: restic's default (host+paths) starts a new group every time SOURCES
+  # changes, and the old group never expires. That helped fill the Drive (Dec 31 2026). Do not remove.
+  run_restic forget --group-by host --keep-daily "$KEEP_DAILY" --keep-monthly "$KEEP_MONTHLY" --prune >> "$LOG" 2>&1
   if [ "$collect" = failed ]; then heartbeat down rebuild_collect_failed; log "done: backup ok, collection FAILED"; exit 1; fi
   heartbeat up
   log "done: ok"
