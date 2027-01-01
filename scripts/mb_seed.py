@@ -55,7 +55,11 @@ FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException)
 RELEASE_ADD_URL = "https://musicbrainz.org/release/add"
 ARTIST_ADD_URL = "https://musicbrainz.org/artist/create"
 ARTIST_TYPE_IDS = {"person": "1", "group": "2"}
-NEW_ARTIST_KEYS = {"sort_name", "disambiguation", "type", "credit_as"}
+# Ids of MusicBrainz's gender table; 4 is "Not applicable".
+ARTIST_GENDER_IDS = {"male": "1", "female": "2", "other": "3",
+                     "non-binary": "5"}
+NEW_ARTIST_KEYS = {"sort_name", "disambiguation", "type", "credit_as", "area",
+                   "gender", "begin_year"}
 VARIOUS = "Various Artists"
 VARIOUS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377"
 # "Vol 2", "Vol.2", "Volume III". Not "Vol 1-3", "Vol 1 & 2" or "Vol 1.5".
@@ -354,10 +358,11 @@ def new_artist_entries(album):
     given = album.get("new_artists") or {}
     if not isinstance(given, dict) or not all(
             isinstance(entry, dict)
-            and all(isinstance(value, str) for value in entry.values())
+            and all(isinstance(value, str) for key, value in entry.items()
+                    if key != "begin_year")
             for entry in given.values()):
         raise ValueError("new_artists must map credit names to objects with "
-                         "text values")
+                         "text values (begin_year is a number)")
     for name, entry in given.items():
         unknown = sorted(set(entry) - NEW_ARTIST_KEYS)
         if unknown:
@@ -392,6 +397,22 @@ def new_artist_links(album):
                 raise ValueError(f"new_artists {name!r}: type must be one of "
                                  + ", ".join(ARTIST_TYPE_IDS))
             query["edit-artist.type_id"] = ARTIST_TYPE_IDS[entry["type"]]
+        if entry.get("area"):
+            query["edit-artist.area.name"] = entry["area"]
+        if entry.get("gender"):
+            if entry["gender"] not in ARTIST_GENDER_IDS:
+                raise ValueError(f"new_artists {name!r}: gender must be one of "
+                                 + ", ".join(ARTIST_GENDER_IDS))
+            if entry.get("type") != "person":
+                raise ValueError(f"new_artists {name!r}: gender needs type "
+                                 '"person"')
+            query["edit-artist.gender_id"] = ARTIST_GENDER_IDS[entry["gender"]]
+        if "begin_year" in entry:
+            year = entry["begin_year"]
+            if type(year) is not int or not 1 <= year <= 9999:
+                raise ValueError(f"new_artists {name!r}: begin_year must be a "
+                                 "year as a number")
+            query["edit-artist.period.begin_date.year"] = str(year)
         query["edit-artist.edit_note"] = artist_note(album)
         links.append((name,
                       f"{ARTIST_ADD_URL}?{urllib.parse.urlencode(query)}"))
@@ -415,6 +436,10 @@ def artist_section(links, notes):
         for name, url in links)
     remarks = "".join(f"<p><strong>Note:</strong> {html.escape(note)}</p>\n"
                       for note in notes)
+    area_hint = ""
+    if any("edit-artist.area.name=" in url for _, url in links):
+        area_hint = ("<p>The Area is only typed into its search box: pick the "
+                     "Area from the dropdown list.</p>\n")
     return f"""<h2>Create these artists first</h2>
 <p>Each link opens MusicBrainz's "Add artist" form, filled in, in a new tab.
 Log in there first. Check that the artist is not already listed, then click
@@ -422,7 +447,7 @@ Log in there first. Check that the artist is not already listed, then click
 <ul>
 {items}
 </ul>
-{remarks}<p>Then send back the link to each new artist, and use a rebuilt page
+{area_hint}{remarks}<p>Then send back the link to each new artist, and use a rebuilt page
 for the release. Do not use the button below before that.</p>
 <h2>Then the release</h2>
 """

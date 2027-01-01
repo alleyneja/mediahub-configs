@@ -14,7 +14,8 @@
     "https://music.apple.com/us/album/332403928",
     "https://www.deezer.com/album/6287536",
     "https://api.deezer.com/album/6287536",
-    "https://musicbrainz.org/release/d25dc407-4f3a-49a9-bcdb-4be88e1653b2"
+    "https://musicbrainz.org/release/d25dc407-4f3a-49a9-bcdb-4be88e1653b2",
+    "https://triniview.com/articles/parang.html"
   ],
   "needs_review": [],
   "tracks": [
@@ -183,40 +184,57 @@
   "format": "Digital Media",
   "new_artists": {
     "Andrew Delpino": {
-      "sort_name": "Andrew Delpino",
-      "disambiguation": "Trinidad parang"
+      "sort_name": "Delpino, Andrew",
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "person"
     },
     "Los Muchachos de Agua": {
       "sort_name": "Muchachos de Agua, Los",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Universal of Sister's Road": {
       "sort_name": "Universal of Sister's Road",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago"
     },
     "Santa Rosa": {
       "sort_name": "Santa Rosa",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Rancho Quemado Trinidad Tesoro": {
       "sort_name": "Rancho Quemado Trinidad Tesoro",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Moonlight Serenaders": {
       "sort_name": "Moonlight Serenaders",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Rancho Guajiresa Parang Group": {
       "sort_name": "Rancho Guajiresa Parang Group",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Los Caballeros": {
       "sort_name": "Caballeros, Los",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Universal Parang Group": {
       "sort_name": "Universal Parang Group",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     }
   }
 }

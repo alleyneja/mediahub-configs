@@ -55,7 +55,14 @@ data). The import route for the audio itself is in
 
    - `sort_name` follows the [sort name style](https://musicbrainz.org/doc/Style/Artist/Sort_Name):
      a leading article moves to the end, a person is "Family name, Given name".
-   - `type` (`person` or `group`) only if a source says so. No gender, area or dates.
+   - Fill `type` (`person` or `group`), `area`, `gender` and `begin_year` whenever a source
+     supports them, and cite that source in `sources`. Never infer gender from a name. Leave
+     unknown fields out.
+     - `area` is an area name such as `"Trinidad and Tobago"`. The link only types it into the
+       search box: pick the Area from the dropdown list. For a group that appears only on a
+       compilation of one country's folk music, that compilation supports the area.
+     - `gender` is `male`, `female`, `non-binary` or `other`, and only with `type` `person`.
+     - `begin_year` is a number, such as `1950`.
    - A credit that is probably another one's act takes only `{"credit_as": "<that name>"}`:
      it gets no link, and the page says the owner has to decide.
 

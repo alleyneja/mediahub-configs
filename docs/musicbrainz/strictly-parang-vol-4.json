@@ -15,7 +15,8 @@
     "https://music.apple.com/us/album/343529293",
     "https://www.deezer.com/album/1108077",
     "https://api.deezer.com/album/1108077",
-    "https://musicbrainz.org/release/d25dc407-4f3a-49a9-bcdb-4be88e1653b2"
+    "https://musicbrainz.org/release/d25dc407-4f3a-49a9-bcdb-4be88e1653b2",
+    "https://triniview.com/articles/parang.html"
   ],
   "needs_review": [],
   "tracks": [
@@ -210,34 +211,45 @@
   "new_artists": {
     "Santa Theresa": {
       "sort_name": "Santa Theresa",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago"
     },
     "Santa Familia": {
       "sort_name": "Santa Familia",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago"
     },
     "Arima Parang Group": {
       "sort_name": "Arima Parang Group",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Old Oak Serenaders": {
       "sort_name": "Old Oak Serenaders",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Los Caballeros": {
       "sort_name": "Caballeros, Los",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Moonlight Serenaders": {
       "sort_name": "Moonlight Serenaders",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago",
+      "type": "group"
     },
     "Rancho Quemado": {
       "credit_as": "Rancho Quemado Trinidad Tesoro"
     },
     "Rio Claro": {
       "sort_name": "Rio Claro",
-      "disambiguation": "Trinidad parang"
+      "disambiguation": "Trinidad parang",
+      "area": "Trinidad and Tobago"
     }
   }
 }

@@ -367,6 +367,51 @@ class ArtistLinkTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "type"):
             self.page(self.data(["A"], {"A": {**PALMA, "type": "band"}}))
 
+    def query(self, **extra):
+        [(_, query)] = links(self.page(
+            self.data(["A"], {"A": {**PALMA, **extra}})))
+        return query
+
+    def test_area_gender_and_begin_year(self):
+        query = self.query(type="person", area="Trinidad and Tobago",
+                           gender="female", begin_year=1950)
+        self.assertEqual(query["edit-artist.type_id"], "1")
+        self.assertEqual(query["edit-artist.area.name"],
+                         "Trinidad and Tobago")
+        self.assertEqual(query["edit-artist.gender_id"], "2")
+        self.assertEqual(query["edit-artist.period.begin_date.year"], "1950")
+
+    def test_every_gender_id(self):
+        for gender, number in (("male", "1"), ("female", "2"),
+                               ("other", "3"), ("non-binary", "5")):
+            query = self.query(type="person", gender=gender)
+            self.assertEqual(query["edit-artist.gender_id"], number)
+
+    def test_unknown_details_are_left_out(self):
+        query = self.query()
+        for key in ("area.name", "gender_id", "period.begin_date.year"):
+            self.assertNotIn(f"edit-artist.{key}", query)
+
+    def test_gender_only_for_a_person(self):
+        for extra in ({}, {"type": "group"}):
+            with self.assertRaisesRegex(ValueError, "gender"):
+                self.query(gender="male", **extra)
+        with self.assertRaisesRegex(ValueError, "gender"):
+            self.query(type="person", gender="woman")
+
+    def test_bad_detail_values_rejected(self):
+        for year in ("1950", True, 1950.0, 0, 10000):
+            with self.assertRaisesRegex(ValueError, "begin_year"):
+                self.query(begin_year=year)
+        with self.assertRaisesRegex(ValueError, "text"):
+            self.query(area=780)
+
+    def test_page_says_to_pick_the_area_from_the_list(self):
+        hint = "pick the Area from the dropdown list"
+        for area, shown in (({"area": "Venezuela"}, True), ({}, False)):
+            page = self.page(self.data(["A"], {"A": {**PALMA, **area}}))
+            self.assertEqual(hint in " ".join(page.split()), shown)
+
     def test_missing_sort_name_is_an_error(self):
         for new in ({}, {"A": {"disambiguation": "x"}}):
             with self.assertRaisesRegex(ValueError, "sort_name"):
