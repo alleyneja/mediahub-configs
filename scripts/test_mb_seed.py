@@ -1094,5 +1094,211 @@ class AlbumKeysTest(Net):
                     json.loads(path.read_text(encoding="utf-8")))
 
 
+NEW = "44444444-4444-4444-4444-444444444444"
+
+
+def mb_credit(name="La Divina Pastora", mbid=NEW, join="",
+              about="Trinidad parang", artist=None):
+    return {"name": name, "joinphrase": join,
+            "artist": {"id": mbid, "name": artist or name,
+                       "disambiguation": about}}
+
+
+def mb_release_of(credit=None, recording=None, **changes):
+    """The MusicBrainz answer that matches album()."""
+    credit = credit or [mb_credit()]
+    track = {"position": 1, "number": "1", "title": "Anisiedad",
+             "length": 301567, "artist-credit": credit,
+             "recording": {"artist-credit": recording or credit}}
+    return {"id": RELEASE, "title": "Parang Lime", "date": "2010",
+            "barcode": None,
+            "artist-credit": [mb_credit("Various Artists", VA,
+                                        about="add compilations here")],
+            "media": [{"track-count": 1, "tracks": [track]}], **changes}
+
+
+def with_track(**changes):
+    release = mb_release_of()
+    release["media"][0]["tracks"][0].update(changes)
+    return release
+
+
+class VerifyTest(Net):
+    def reply(self, url):
+        return self.mb
+
+    def verify(self, mb, data=None):
+        self.mb = mb
+        self.output.seek(0)
+        self.output.truncate()
+        return mb_seed.verify(data or album(), RELEASE)
+
+    def assertDiffers(self, mb, said, data=None):
+        self.assertEqual(self.verify(mb, data), "differs")
+        self.assertIn(said, self.output.getvalue())
+
+    def test_matching_release_is_ok_with_one_read_only_request(self):
+        self.assertEqual(self.verify(mb_release_of()), "ok")
+        request, = self.requests
+        self.assertEqual(request.get_method(), "GET")
+        self.assertIn(f"/ws/2/release/{RELEASE}?", request.full_url)
+        self.assertIn("inc=artist-credits+recordings",
+                      urllib.parse.unquote(request.full_url))
+
+    def test_release_fields(self):
+        for changes, said in (
+                ({"title": "Parang"}, "release title"),
+                ({"date": "2011"}, "date"),
+                ({"date": "2010-03-15"}, "date"),
+                ({"date": ""}, "date"),
+                ({"barcode": "602707860088"}, "barcode"),
+                ({"id": RG}, "release id"),
+                ({"artist-credit": [mb_credit("Various Artists", OTHER)]},
+                 "release artist")):
+            with self.subTest(changes=changes):
+                self.assertDiffers(mb_release_of(**changes), said)
+
+    def test_full_date_and_barcode_forms(self):
+        data = album(month=3, day=15, barcode="012345678905")
+        for barcode in ("012345678905", "0012345678905"):
+            with self.subTest(barcode=barcode):
+                self.assertEqual(self.verify(mb_release_of(
+                    date="2010-03-15", barcode=barcode), data), "ok")
+        self.assertDiffers(mb_release_of(date="2010-03", barcode="1"),
+                           "barcode", data)
+
+    def test_track_fields(self):
+        for changes, said in (
+                ({"title": "Ansiedad"}, "track 1 title"),
+                ({"length": 303000}, "track 1 length"),
+                ({"length": None}, "track 1 length"),
+                ({"number": "A1"}, "track 1 number"),
+                ({"position": 2}, "track 1 position")):
+            with self.subTest(changes=changes):
+                self.assertDiffers(with_track(**changes), said)
+        self.assertEqual(self.verify(with_track(length=302000)), "ok")
+
+    def test_track_count_order_and_extra_media(self):
+        two = album()
+        two["tracks"].append({**two["tracks"][0], "number": "2",
+                              "title": "Bolero"})
+        self.assertDiffers(mb_release_of(), "track count", two)
+        release = mb_release_of()
+        medium = release["media"][0]
+        second = {**medium["tracks"][0], "position": 1, "number": "1",
+                  "title": "Bolero"}
+        medium["tracks"] = [second,
+                            {**medium["tracks"][0], "position": 2,
+                             "number": "2"}]
+        medium["track-count"] = 2
+        self.assertDiffers(release, "track 1 title", two)
+        release = mb_release_of()
+        release["media"] *= 2
+        self.assertDiffers(release, "media")
+        release = mb_release_of()
+        release["media"][0]["data-tracks"] = [{}]
+        self.assertDiffers(release, "data tracks")
+
+    def test_credits_are_checked_on_the_track_and_the_recording(self):
+        wrong = [
+            [mb_credit(about="Folklore, Chiapas")],
+            [mb_credit(about="")],
+            [mb_credit(name="La Divina Pastora!")],
+            [mb_credit(artist="Someone Else")],
+            [mb_credit(join=" & ")],
+            [mb_credit(), mb_credit("Sotero", OTHER)],
+            []]
+        for bad in wrong:
+            with self.subTest(bad=bad):
+                self.assertDiffers(with_track(**{"artist-credit": bad}),
+                                   "track 1 credit")
+                self.assertDiffers(with_track(recording={"artist-credit": bad}),
+                                   "track 1 recording")
+
+    def test_linked_credit_must_have_that_id(self):
+        data = album(new_artists={})
+        data["tracks"][0]["artist_credits"][0]["mbid"] = NEW
+        self.assertEqual(self.verify(mb_release_of(), data), "ok")
+        other = [mb_credit(mbid=OTHER)]  # same name and disambiguation
+        self.assertDiffers(mb_release_of(recording=other),
+                           "track 1 recording", data)
+
+    def test_unlinked_credit_needs_a_disambiguation_to_match(self):
+        for new in ({}, {"La Divina Pastora": {"sort_name": "x"}}):
+            with self.subTest(new=new):
+                self.assertDiffers(mb_release_of([mb_credit(about="")]),
+                                   "cannot tell", album(new_artists=new))
+
+    def test_known_namesake_is_flagged(self):
+        self.assertDiffers(mb_release_of(), "different_artists",
+                           album(different_artists=[NEW]))
+
+    def test_one_name_must_be_one_artist(self):
+        self.assertDiffers(mb_release_of(recording=[mb_credit(mbid=OTHER)]),
+                           "more than one artist")
+
+    def test_credit_as_expects_the_other_name(self):
+        data = album(new_artists={
+            "Sotero": {"credit_as": "Sotero Gomez"},
+            "Sotero Gomez": {"sort_name": "Gomez, Sotero",
+                             "disambiguation": "Trinidad parang"}})
+        data["tracks"][0]["artist_credits"] = [{"name": "Sotero"}]
+        self.assertEqual(self.verify(
+            mb_release_of([mb_credit("Sotero Gomez")]), data), "ok")
+        self.assertDiffers(mb_release_of([mb_credit("Sotero")]),
+                           "track 1 credit", data)
+
+    def test_credit_as_still_works_once_the_other_has_an_mbid(self):
+        data = album(new_artists={"Sotero": {"credit_as": "Sotero Gomez"}})
+        data["tracks"][0]["artist_credits"] = [{"name": "Sotero"}]
+        self.assertDiffers(mb_release_of([mb_credit("Sotero Gomez")]),
+                           "cannot tell", data)
+
+    def test_track_without_credits_takes_the_release_credits(self):
+        data = album(new_artists={})
+        del data["tracks"][0]["artist_credits"]
+        various = [mb_credit("Various Artists", VA)]
+        self.assertEqual(self.verify(mb_release_of(various), data), "ok")
+        self.assertDiffers(mb_release_of(), "track 1 credit", data)
+
+    def test_busy_or_unreadable_is_unknown(self):
+        no_recording = mb_release_of()
+        del no_recording["media"][0]["tracks"][0]["recording"]
+        no_artist = mb_release_of([{"name": "La Divina Pastora",
+                                    "joinphrase": ""}])
+        no_about = mb_release_of()
+        del no_about["media"][0]["tracks"][0]["artist-credit"][0][
+            "artist"]["disambiguation"]
+        no_barcode = mb_release_of()
+        del no_barcode["barcode"]
+        for answer in (http_error(503), http_error(404), {"error": "busy"},
+                       urllib.error.URLError("down"), b"<html>", {},
+                       no_recording, no_artist, no_about, no_barcode,
+                       mb_release_of(media=None),
+                       with_track(length="301567"),
+                       with_track(title=None)):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.verify(answer), "unknown")
+
+    def test_cli_exit_status_and_file_untouched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "album.json"
+            text = json.dumps(album())
+            path.write_text(text, encoding="utf-8")
+            self.mb = mb_release_of()
+            mb_seed.main(["verify", str(path), RELEASE])
+            self.assertIn("verify: ok", self.output.getvalue())
+            for answer in (mb_release_of(title="x"), http_error(503)):
+                self.mb = answer
+                with self.assertRaises(SystemExit) as stop:
+                    mb_seed.main(["verify", str(path), RELEASE])
+                self.assertEqual(stop.exception.code, 1)
+            self.requests.clear()
+            with self.assertRaises(SystemExit):
+                mb_seed.main(["verify", str(path), "../artist"])
+            self.assertEqual(self.requests, [])
+            self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+
 if __name__ == "__main__":
     unittest.main()

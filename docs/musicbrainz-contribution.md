@@ -79,14 +79,30 @@ data). The import route for the audio itself is in
      stop and ask.
    - Press "Enter edit" and note the release's ID (the last part of its URL).
 
-7. **Status:** after submitting, run `scripts/mb_seed.py status <release-mbid>`. New entries
+7. **Verify** what was entered, before telling anyone it is done:
+
+       scripts/mb_seed.py verify docs/musicbrainz/<album>.json <release-mbid>
+
+   It only reads. It compares the title, date, barcode, track count, order, titles, lengths
+   (within a second), credited names, join phrases and artist ids, on the tracks **and** on
+   their recordings, which keep their own credits. It does not compare the label, format,
+   status or types: check those by eye.
+   - `ok` (exit 0): everything compared matches.
+   - `differs`: open each line on MusicBrainz. Either the entry is wrong and the owner fixes
+     it (recordings are edited separately from tracks, and an edit may wait for a vote:
+     run it again later), or MusicBrainz is right and `album.json` is updated with a source.
+   - `unknown`: MusicBrainz was busy or the answer unreadable. Run it again; it is not `ok`.
+   - A credit with no `mbid` passes only if the artist has that name and the `disambiguation`
+     in `new_artists`. One with `credit_as` is expected under that other name.
+
+8. **Status:** after submitting, run `scripts/mb_seed.py status <release-mbid>`. New entries
    usually take hours to reach Lidarr, sometimes longer, so `Lidarr: no` at first is normal.
 
-8. **Later: add the album in Lidarr under its artist.** Add New, search
+9. **Later: add the album in Lidarr under its artist.** Add New, search
    `lidarr:<release-group-id>` (printed by `status`), and add that one album. For a
    compilation the artist is Various Artists, which is already in our Lidarr. Keep it on the
    "None" metadata profile so it does not pull in every compilation.
 
-9. **Later: manual import** of the files we already have (Wanted > Manual Import, folder
+10. **Later: manual import** of the files we already have (Wanted > Manual Import, folder
    `/data/music/<Artist>/<Album (Year)>` as Lidarr sees it). Check the track matching before
    confirming; importing may rename the files.

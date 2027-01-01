@@ -5,6 +5,7 @@
   (research the album, add "sources", settle and empty "needs_review")
   mb_seed.py check album.json             look for duplicates on MusicBrainz
   mb_seed.py page album.json -o page.html a person opens this, checks and submits
+  mb_seed.py verify album.json MBID       does the entered release match the file?
   mb_seed.py status RELEASE_MBID          does MusicBrainz / Lidarr have it yet?
 
 "check" exits non-zero unless it is clear. "page" refuses unless "check" was
@@ -39,6 +40,7 @@ USER_AGENT = ("mediahub-mb-seed/0.1 "
               "(https://github.com/alleyneja/mediahub-configs)")
 MB_INTERVAL = 1.0  # MusicBrainz allows one request a second
 TRIES = 3
+LENGTH_SLACK_MS = 1000  # a length retyped as m:ss loses the fraction
 PAGE_SIZE = 100
 MAX_PAGES = 5  # per search; more results than this count as not looked at
 CHECK_MAX_AGE = datetime.timedelta(hours=24)
@@ -336,12 +338,8 @@ def artist_note(album):
     return "\n".join(lines) + "\n\nSources:\n" + "\n".join(album["sources"])
 
 
-def new_artist_links(album):
-    """([(name, "Add artist" URL)], [notes]) for the credits without an mbid.
-
-    An entry with "credit_as" gets no link of its own: it is credited under
-    that other name until the owner decides whether they are the same act.
-    """
+def new_artist_entries(album):
+    """album["new_artists"], checked, keyed for comparing names."""
     given = album.get("new_artists") or {}
     if not isinstance(given, dict) or not all(
             isinstance(entry, dict)
@@ -354,7 +352,16 @@ def new_artist_links(album):
         if unknown:
             raise ValueError(f"new_artists {name!r}: unknown keys "
                              + ", ".join(unknown))
-    entries = {artist_key(name): entry for name, entry in given.items()}
+    return {artist_key(name): entry for name, entry in given.items()}
+
+
+def new_artist_links(album):
+    """([(name, "Add artist" URL)], [notes]) for the credits without an mbid.
+
+    An entry with "credit_as" gets no link of its own: it is credited under
+    that other name until the owner decides whether they are the same act.
+    """
+    entries = new_artist_entries(album)
     unlinked = unlinked_artists(album)
     links, notes, linked, same_as = [], [], set(), []
     for key, name in unlinked.items():
@@ -818,6 +825,193 @@ def status(mbid):
         print("Lidarr: unknown (no release group id from MusicBrainz)")
 
 
+def nfc(text):
+    """Text exactly as written, apart from how accents are encoded."""
+    if not isinstance(text, str):
+        raise ValueError("unreadable release")
+    return unicodedata.normalize("NFC", text)
+
+
+class Comparison:
+    """A MusicBrainz release against album.json. Collects the differences.
+
+    A missing or oddly shaped field in the release raises KeyError, TypeError
+    or ValueError, so that it is never taken for a match.
+    """
+
+    def __init__(self, album):
+        self.differences = []
+        self.artists = {}  # unlinked credit name -> artist ids found for it
+        self.different = different_artists(album)
+        self.new = new_artist_entries(album)
+
+    def differ(self, what, ours, theirs):
+        self.differences.append(f"{what}: album.json {ours!r}, "
+                                f"MusicBrainz {theirs!r}")
+
+    def same(self, what, ours, theirs):
+        if ours != theirs:
+            self.differ(what, ours, theirs)
+
+    def credits(self, where, ours, theirs):
+        if not isinstance(theirs, list):
+            raise ValueError("unreadable artist credit")
+        if len(ours) != len(theirs):
+            self.differ(f"{where} count", [c.get("name") for c in ours],
+                        [c["name"] for c in theirs])
+            return
+        for ours_one, theirs_one in zip(ours, theirs):
+            self.credit(where, ours_one, theirs_one)
+
+    def credit(self, where, ours, theirs):
+        artist = theirs["artist"]
+        found = str(uuid.UUID(artist["id"]))
+        name = (ours.get("name") or "").strip()
+        mbid = (ours.get("mbid") or "").strip()
+        if not mbid and is_various(ours):
+            mbid = VARIOUS_MBID
+        # A "credit_as" entry is entered under the other name, as on the page.
+        entry = self.new.get(artist_key(name), {})
+        if not mbid and entry.get("credit_as", "").strip():
+            name = entry["credit_as"].strip()
+            entry = self.new.get(artist_key(name), {})
+        self.same(f"{where} name", nfc(name or artist["name"]),
+                  nfc(theirs["name"]))
+        self.same(f"{where} join phrase", nfc(ours.get("join") or ""),
+                  nfc(theirs["joinphrase"]))
+        url = f"https://musicbrainz.org/artist/{found}"
+        if found in self.different:
+            self.differences.append(
+                f"{where}: {theirs['name']!r} is {url}, which is listed in "
+                "different_artists as another act")
+        if mbid:
+            self.same(f"{where} artist id", as_uuid(mbid, where), found)
+            return
+        self.artists.setdefault(artist_key(name), set()).add(found)
+        about = nfc(entry.get("disambiguation") or "").strip()
+        theirs_about = nfc(artist["disambiguation"])
+        if not about:
+            self.differences.append(
+                f"{where}: cannot tell whether {url} is the right {name!r}: "
+                "add its mbid to the credit after checking its page")
+            return
+        self.same(f"{where} artist name ({url})", nfc(name),
+                  nfc(artist["name"]))
+        self.same(f"{where} artist disambiguation ({url})", about,
+                  theirs_about)
+
+    def release(self, album, mbid, data):
+        self.same("release id", mbid, data["id"])
+        self.same("release title", nfc(album["title"]), nfc(data["title"]))
+
+        month, day = (date_part(album, "month", 12),
+                      date_part(album, "day", 31))
+        date = str(album.get("year") or "????")
+        if month or day:
+            date += f"-{month:02}" if month else "-??"
+        if day:
+            date += f"-{day:02}"
+        # MusicBrainz leaves "date" out, or empty, when there is none.
+        self.same("date", "" if date == "????" else date,
+                  data.get("date") or "")
+
+        def gtin(barcode):  # a UPC and its EAN form differ by leading zeros
+            return barcode.lstrip("0")
+
+        ours = (barcode_digits(album["barcode"])
+                if album.get("barcode") else "")
+        theirs = data["barcode"]  # null or "" when there is none
+        theirs = "" if theirs is None else nfc(theirs)
+        if gtin(ours) != gtin(theirs):
+            self.differ("barcode", ours, theirs)
+
+        release_credits = album.get("artist_credits") or []
+        self.credits("release artist", release_credits, data["artist-credit"])
+
+        media = data["media"]
+        if len(media) != 1:
+            self.differ("number of media", 1, len(media))
+            return
+        medium = media[0]
+        if medium.get("pregap") or medium.get("data-tracks"):
+            self.differences.append("the release has a pregap or data tracks")
+        tracks, wanted = medium["tracks"], album["tracks"]
+        if not isinstance(tracks, list):
+            raise ValueError("unreadable track list")
+        if not len(wanted) == len(tracks) == medium["track-count"]:
+            self.differ("track count", len(wanted), medium["track-count"])
+        for position, (ours, theirs) in enumerate(zip(wanted, tracks), 1):
+            self.track(position, ours, theirs, release_credits)
+
+        for name, ids in self.artists.items():
+            if len(ids) > 1:
+                self.differences.append(
+                    f"{name!r} is more than one artist: "
+                    + ", ".join(sorted(ids)))
+
+    def track(self, position, ours, theirs, release_credits):
+        where = f"track {position}"
+        self.same(f"{where} position", position, theirs["position"])
+        if ours.get("number"):
+            self.same(f"{where} number", str(ours["number"]),
+                      theirs["number"])
+        self.same(f"{where} title", nfc(ours["title"]), nfc(theirs["title"]))
+        if ours.get("length_ms"):
+            length = theirs["length"]  # null when MusicBrainz has none
+            if length is not None and type(length) is not int:
+                raise ValueError("unreadable length")
+            if (length is None
+                    or abs(length - int(ours["length_ms"])) > LENGTH_SLACK_MS):
+                self.differ(f"{where} length", ours["length_ms"], length)
+        # With none of its own, a track was entered with the release's.
+        credits = ours.get("artist_credits") or release_credits
+        self.credits(f"{where} credit", credits, theirs["artist-credit"])
+        self.credits(f"{where} recording credit", credits,
+                     theirs["recording"]["artist-credit"])
+
+
+def mb_release_details(mbid):
+    """The release with its tracks and credits, or None if not to be had."""
+    for attempt in range(TRIES):
+        back_off(attempt)
+        try:
+            return mb_get(f"release/{mbid}",
+                          {"inc": "artist-credits+recordings"})
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                print("MusicBrainz has no release with that id")
+                return None
+        except FETCH_ERRORS:
+            pass
+    print("could not read the release from MusicBrainz")
+    return None
+
+
+def verify(album, mbid):
+    """Compare the release with album.json. Prints the differences.
+
+    Returns "ok", "differs" or "unknown". Only reads.
+    """
+    mbid = str(uuid.UUID(mbid))  # ValueError for anything else
+    seed_fields(album)  # ValueError for an album that could not have been sent
+    new_artist_entries(album)  # and for a bad new_artists
+    data = mb_release_details(mbid)
+    if data is None:
+        return "unknown"
+    comparison = Comparison(album)
+    try:
+        comparison.release(album, mbid, data)
+        unreadable = False
+    except (KeyError, TypeError, ValueError, AttributeError):
+        unreadable = True
+    for line in comparison.differences:
+        print(line)
+    if unreadable:
+        print("could not read all of the release")
+        return "unknown"
+    return "differs" if comparison.differences else "ok"
+
+
 def write_album(path, album):
     """Replace album.json in one step, so research cannot be half written."""
     temporary = path.with_name(path.name + ".tmp")
@@ -839,6 +1033,9 @@ def main(argv=None):
                 "--force", action="store_true",
                 help="make the page without a clear duplicate check")
     commands.add_parser("check").add_argument("album", type=Path)
+    command = commands.add_parser("verify")
+    command.add_argument("album", type=Path)
+    command.add_argument("release_mbid")
     commands.add_parser("status").add_argument("release_mbid")
     args = parser.parse_args(argv)
 
@@ -853,6 +1050,12 @@ def main(argv=None):
             album = json.loads(args.album.read_text(encoding="utf-8"))
             if not isinstance(album, dict):
                 raise ValueError(f"{args.album} is not an album object")
+        if args.command == "verify":
+            result = verify(album, args.release_mbid)
+            print(f"verify: {result}")
+            if result != "ok":
+                sys.exit(1)
+            return
         if args.command == "check":
             started = utc_now().isoformat()
             result = check(album)
