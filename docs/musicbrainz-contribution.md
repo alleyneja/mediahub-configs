@@ -83,10 +83,11 @@ data). The import route for the audio itself is in
 
        scripts/mb_seed.py verify docs/musicbrainz/<album>.json <release-mbid>
 
-   It only reads. It compares the title, date, barcode, track count, order, titles, lengths
-   (within a second), credited names, join phrases and artist ids, on the tracks **and** on
-   their recordings, which keep their own credits. It does not compare the label, format,
-   status or types: check those by eye.
+   It only reads. It compares the title, date, barcode, country (if `album.json` has one),
+   track count and order, plus each track's title, length (within a second), credited names,
+   join phrases and artist ids. The same title, length and credits are compared on each
+   track's **recording**, which has its own. Check by eye the label, format, status, types,
+   and the country if `album.json` has none.
    - `ok` (exit 0): everything compared matches.
    - `differs`: open each line on MusicBrainz. Either the entry is wrong and the owner fixes
      it (recordings are edited separately from tracks, and an edit may wait for a vote:

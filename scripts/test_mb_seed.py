@@ -1109,7 +1109,8 @@ def mb_release_of(credit=None, recording=None, **changes):
     credit = credit or [mb_credit()]
     track = {"position": 1, "number": "1", "title": "Anisiedad",
              "length": 301567, "artist-credit": credit,
-             "recording": {"artist-credit": recording or credit}}
+             "recording": {"title": "Anisiedad", "length": 301567,
+                           "artist-credit": recording or credit}}
     return {"id": RELEASE, "title": "Parang Lime", "date": "2010",
             "barcode": None,
             "artist-credit": [mb_credit("Various Artists", VA,
@@ -1120,6 +1121,12 @@ def mb_release_of(credit=None, recording=None, **changes):
 def with_track(**changes):
     release = mb_release_of()
     release["media"][0]["tracks"][0].update(changes)
+    return release
+
+
+def with_recording(**changes):
+    release = mb_release_of()
+    release["media"][0]["tracks"][0]["recording"].update(changes)
     return release
 
 
@@ -1178,6 +1185,27 @@ class VerifyTest(Net):
                 self.assertDiffers(with_track(**changes), said)
         self.assertEqual(self.verify(with_track(length=302000)), "ok")
 
+    def test_wrong_recording(self):
+        for changes, said in (
+                ({"title": "Bolero"}, "track 1 recording title"),
+                ({"length": 271962}, "track 1 recording length"),
+                ({"length": None}, "track 1 recording length")):
+            with self.subTest(changes=changes):
+                self.assertDiffers(with_recording(**changes), said)
+        for key in ("title", "length"):
+            release = mb_release_of()
+            del release["media"][0]["tracks"][0]["recording"][key]
+            with self.subTest(missing=key):
+                self.assertEqual(self.verify(release), "unknown")
+
+    def test_country_is_compared_when_the_album_has_one(self):
+        data = album(country="TT")
+        self.assertEqual(self.verify(mb_release_of(country="TT"), data), "ok")
+        for theirs in ("US", None):
+            self.assertDiffers(mb_release_of(country=theirs), "country", data)
+        self.assertEqual(self.verify(mb_release_of(), data), "unknown")
+        self.assertEqual(self.verify(mb_release_of(country="US")), "ok")
+
     def test_track_count_order_and_extra_media(self):
         two = album()
         two["tracks"].append({**two["tracks"][0], "number": "2",
@@ -1212,7 +1240,7 @@ class VerifyTest(Net):
             with self.subTest(bad=bad):
                 self.assertDiffers(with_track(**{"artist-credit": bad}),
                                    "track 1 credit")
-                self.assertDiffers(with_track(recording={"artist-credit": bad}),
+                self.assertDiffers(with_recording(**{"artist-credit": bad}),
                                    "track 1 recording")
 
     def test_linked_credit_must_have_that_id(self):

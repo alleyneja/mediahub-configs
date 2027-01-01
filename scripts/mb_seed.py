@@ -925,6 +925,11 @@ class Comparison:
         if gtin(ours) != gtin(theirs):
             self.differ("barcode", ours, theirs)
 
+        if album.get("country"):
+            theirs = data["country"]  # null when there is none
+            self.same("country", album["country"],
+                      "" if theirs is None else nfc(theirs))
+
         release_credits = album.get("artist_credits") or []
         self.credits("release artist", release_credits, data["artist-credit"])
 
@@ -956,18 +961,27 @@ class Comparison:
             self.same(f"{where} number", str(ours["number"]),
                       theirs["number"])
         self.same(f"{where} title", nfc(ours["title"]), nfc(theirs["title"]))
-        if ours.get("length_ms"):
-            length = theirs["length"]  # null when MusicBrainz has none
-            if length is not None and type(length) is not int:
-                raise ValueError("unreadable length")
-            if (length is None
-                    or abs(length - int(ours["length_ms"])) > LENGTH_SLACK_MS):
-                self.differ(f"{where} length", ours["length_ms"], length)
+        recording = theirs["recording"]
+        # The wrong recording can sit under a correct track.
+        for what, found in ((where, theirs),
+                            (f"{where} recording", recording)):
+            if found is recording:
+                self.same(f"{what} title", nfc(ours["title"]),
+                          nfc(found["title"]))
+            self.length(what, ours, found["length"])
         # With none of its own, a track was entered with the release's.
         credits = ours.get("artist_credits") or release_credits
         self.credits(f"{where} credit", credits, theirs["artist-credit"])
         self.credits(f"{where} recording credit", credits,
-                     theirs["recording"]["artist-credit"])
+                     recording["artist-credit"])
+
+    def length(self, what, ours, length):
+        if length is not None and type(length) is not int:  # null: none there
+            raise ValueError("unreadable length")
+        if ours.get("length_ms") and (
+                length is None
+                or abs(length - int(ours["length_ms"])) > LENGTH_SLACK_MS):
+            self.differ(f"{what} length", ours["length_ms"], length)
 
 
 def mb_release_details(mbid):
