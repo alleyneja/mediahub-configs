@@ -68,7 +68,8 @@
       "length_ms": 237845,
       "artist_credits": [
         {
-          "name": "Viva Nueva"
+          "name": "Viva Nueva",
+          "mbid": "dd583678-eb62-4622-b87b-ee81e7e06fdd"
         }
       ]
     },
@@ -78,7 +79,8 @@
       "length_ms": 398592,
       "artist_credits": [
         {
-          "name": "Voces Jovenes"
+          "name": "Voces Jovenes",
+          "mbid": "de77aa68-e49a-47c0-9206-65263f81d76a"
         }
       ]
     },
@@ -147,7 +149,8 @@
       "length_ms": 201012,
       "artist_credits": [
         {
-          "name": "Viva Nueva"
+          "name": "Viva Nueva",
+          "mbid": "dd583678-eb62-4622-b87b-ee81e7e06fdd"
         }
       ]
     },
@@ -157,7 +160,8 @@
       "length_ms": 394824,
       "artist_credits": [
         {
-          "name": "Voces Jovenes"
+          "name": "Voces Jovenes",
+          "mbid": "de77aa68-e49a-47c0-9206-65263f81d76a"
         }
       ]
     },
@@ -218,16 +222,6 @@
   "label_mbid": "c87f8f34-3750-484a-9ac6-c5d548c11808",
   "barcode": "602707857828",
   "format": "Digital Media",
-  "new_artists": {
-    "Viva Nueva": {
-      "sort_name": "Viva Nueva",
-      "disambiguation": "Trinidad parang"
-    },
-    "Voces Jovenes": {
-      "sort_name": "Voces Jovenes",
-      "disambiguation": "Trinidad parang"
-    }
-  },
   "check": {
     "result": "clear",
     "time": "2027-01-01T09:29:10.509838+00:00",
