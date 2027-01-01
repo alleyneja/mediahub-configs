@@ -15,6 +15,8 @@ data). The import route for the audio itself is in
 
        scripts/mb_seed.py draft "/mnt/media/music/<Artist>/<Album (Year)>" -o docs/musicbrainz/<album>.json
 
+   It records `folder` (relative to `/mnt/media/music`), which step 9 needs.
+
 2. **Research and fill.** The files came from YouTube Music, so their tags and durations
    are one source, not confirmation.
    - Check the **track count**, order, titles and credits against a source outside our files.
@@ -99,7 +101,12 @@ data). The import route for the audio itself is in
    and the country if `album.json` has none.
    On `ok` the album's page is also removed from `https://mb.lan/`, so it cannot be submitted
    a second time; a `kept` or `warning` line means check that page and remove it by hand.
-   - `ok` (exit 0): everything compared matches.
+   - `ok` (exit 0): everything compared matches. The album is also queued for step 9. If a
+     `warning: not queued` line appears (for example an older `album.json` with no `folder`),
+     or for an album verified earlier, queue it by hand:
+
+         scripts/mb_seed.py queue docs/musicbrainz/<album>.json <release-mbid> --folder "<Artist>/<Album (Year)>"
+
    - `differs`: open each line on MusicBrainz. Either the entry is wrong and the owner fixes
      it (recordings are edited separately from tracks, and an edit may wait for a vote:
      run it again later), or MusicBrainz is right and `album.json` is updated with a source.
@@ -110,11 +117,35 @@ data). The import route for the audio itself is in
 8. **Status:** after submitting, run `scripts/mb_seed.py status <release-mbid>`. New entries
    usually take hours to reach Lidarr, sometimes longer, so `Lidarr: no` at first is normal.
 
-9. **Later: add the album in Lidarr under its artist.** Add New, search
-   `lidarr:<release-group-id>` (printed by `status`), and add that one album. For a
-   compilation the artist is Various Artists, which is already in our Lidarr. Keep it on the
-   "None" metadata profile so it does not pull in every compilation.
+9. **Add and import: automatic.** `scripts/mb_lidarr_import.py` runs hourly on prod:
 
-10. **Later: manual import** of the files we already have (Wanted > Manual Import, folder
-   `/data/music/<Artist>/<Album (Year)>` as Lidarr sees it). Check the track matching before
-   confirming; importing may rename the files.
+       48 * * * * flock -n /tmp/mb-lidarr-import.lock python3 /home/jay/mediahub-configs/scripts/mb_lidarr_import.py >> /home/jay/logs/mb-lidarr-import.log 2>&1
+
+   It waits until Lidarr has the release group (one Discord note after 48 hours). Adding an
+   album makes Lidarr scan the artist folder, which links and retags files by itself, so
+   **before** adding, every audio file is checked against the verified MusicBrainz release:
+   same count, each file's track number and title match one track, every length within 3
+   seconds. It waits until Lidarr's copy of the album includes that release, and holds if
+   Lidarr would use another edition by default (add it by hand then, as in step 10). Then it
+   adds only that album (monitored, no search), waits for the scan, and checks what
+   Lidarr linked. Files the scan left are imported only on a clean match with no rejections.
+   When every track has the right file it asks Plex to scan, posts to Discord and drops the
+   entry. It never deletes or replaces a file.
+   - Anything else posts one note saying what Lidarr now has, and **holds** the entry. A
+     failed pre-check adds nothing. After an add, Lidarr's scan may already have linked some
+     files. An album it had added stays in Lidarr, monitored: unmonitor or delete it if it should not be
+     downloaded. After fixing the cause: `scripts/mb_lidarr_import.py --retry <release-group-id>`.
+   - Not handled (held): an artist who is not yet in Lidarr, audio in subfolders
+     (multi-disc), files Lidarr already tracks, a partly imported album.
+   - See what it would do: `scripts/mb_lidarr_import.py --dry-run`.
+   - Queue: `~/.local/state/mb-lidarr-queue.json`. An unreadable queue is left untouched and
+     reported once.
+   - Off switch: remove the cron line, or `touch ~/.local/state/mb-lidarr-import.PAUSE`.
+
+10. **Fallback: by hand**, if the job holds an album. Add New in Lidarr, search
+    `lidarr:<release-group-id>` (printed by `status`) and add that one album. For a
+    compilation the artist is Various Artists, which is already in our Lidarr. Keep it on the
+    "None" metadata profile so it does not pull in every compilation. Then manual import
+    (Wanted > Manual Import, folder `/data/music/<Artist>/<Album (Year)>` as Lidarr sees it).
+    Check the track matching before confirming; importing may rename the files. The job
+    leaves a held entry alone: `--retry` it afterwards and the next run drops it.

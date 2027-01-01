@@ -9,6 +9,8 @@
   mb_seed.py verify album.json MBID       does the entered release match the file?
                                           if so, remove its published page
   mb_seed.py status RELEASE_MBID          does MusicBrainz / Lidarr have it yet?
+  mb_seed.py queue album.json MBID        queue an album verified earlier for
+                                          mb_lidarr_import.py ("verify" does it)
 
 "check" exits non-zero unless it is clear. "page" refuses unless "check" was
 clear in the last 24 hours and album.json is unchanged since, or --force is
@@ -21,6 +23,7 @@ fields of the server's lib/MusicBrainz/Server/Form/Artist.pm and EditNote.pm.
 """
 import argparse
 import datetime
+import fcntl
 import hashlib
 import html
 import http.client
@@ -41,6 +44,8 @@ from pathlib import Path
 MB_API = "https://musicbrainz.org/ws/2/"
 USER_AGENT = ("mediahub-mb-seed/0.1 "
               "(https://github.com/alleyneja/mediahub-configs)")
+MUSIC_ROOT = "/mnt/media/music"
+QUEUE_FILE = "~/.local/state/mb-lidarr-queue.json"  # MB_QUEUE_FILE overrides
 PUBLISH_DIR = "/srv/docker/caddy/config/mb"  # MB_PUBLISH_DIR overrides
 PUBLISH_URL = "https://mb.lan/"
 PAGE_TITLE = "Add to MusicBrainz: "
@@ -75,7 +80,8 @@ AUDIO_SUFFIXES = {".aac", ".aiff", ".alac", ".flac", ".m4a", ".mp3", ".ogg",
 ALBUM_KEYS = {"title", "types", "status", "artist_credits", "year", "month",
               "day", "country", "label", "label_mbid", "barcode", "format",
               "different_artists", "sources", "needs_review", "tracks",
-              "new_artists", "check"}  # "check" is written by "check"
+              "new_artists", "folder",  # "folder": under MUSIC_ROOT
+              "check"}  # "check" is written by "check"
 # Signs that one tag may name several artists. A person decides; never split here.
 COMBINED_ARTIST = re.compile(
     r"[,;&]| / |\b(?:feat|ft|featuring)\b| (?:and|y|x|\+|vs\.?|with) ", re.I)
@@ -183,6 +189,9 @@ def draft(folder):
                       "tracks?): check the full track list")
 
     album = {}
+    root = Path(MUSIC_ROOT).resolve()
+    if root in folder.parents:
+        album["folder"] = folder.relative_to(root).as_posix()
     title = shared((t.get("album") for _, t, _ in files), "album tag", review)
     if title:
         album["title"] = title
@@ -995,6 +1004,98 @@ def status(mbid):
         print("Lidarr: unknown (no release group id from MusicBrainz)")
 
 
+def queue_path():
+    return Path(os.environ.get("MB_QUEUE_FILE")
+                or os.path.expanduser(QUEUE_FILE))
+
+
+def read_queue():
+    """{release group id: entry}. ValueError if the file is not a queue."""
+    try:
+        text = queue_path().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    queue = json.loads(text)
+    if not isinstance(queue, dict) or not all(
+            isinstance(entry, dict) and entry.get("release_group") == key
+            and all(isinstance(entry.get(field), str) for field in
+                    ("release", "folder", "title", "queued"))
+            and str(uuid.UUID(key)) == key
+            and datetime.datetime.fromisoformat(entry["queued"]).tzinfo
+            for key, entry in queue.items()):
+        raise ValueError(f"{queue_path()} is not a readable queue")
+    return queue
+
+
+def update_queue(change):
+    """Apply change(queue) to the latest queue, safe against other writers."""
+    path = queue_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(f"{path}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        queue = read_queue()  # a corrupt file raises and is not overwritten
+        change(queue)
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".",
+                                             suffix=".tmp")
+        try:
+            with open(handle, "w", encoding="utf-8") as output:
+                json.dump(queue, output, indent=2, ensure_ascii=False)
+            os.replace(temporary, path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+
+
+def queue_add(new):
+    """Queue an entry. Returns the entry the queue then holds."""
+    kept = {}
+
+    def change(queue):
+        key = new["release_group"]
+        old = queue.get(key, {})
+        # The same files again: keep what the job knows (held, and why).
+        if (old.get("release"), old.get("folder")) != (new["release"],
+                                                       new["folder"]):
+            # What the job has already set going in Lidarr still stands.
+            queue[key] = {**{k: old[k] for k in
+                             ("added", "importing", "command") if k in old},
+                          **new}
+        kept.update(queue[key])
+    update_queue(change)
+    return kept
+
+
+def library_folder(folder):
+    """folder (relative to MUSIC_ROOT, or absolute) as a safe relative path."""
+    if not isinstance(folder, str) or not folder.strip():
+        raise ValueError('no "folder" for this album')
+    root = Path(MUSIC_ROOT).resolve()
+    path = (root / folder).resolve()
+    if root not in path.parents or not path.is_dir():
+        raise ValueError(f"folder {folder!r} is not a folder inside {root}")
+    return path.relative_to(root).as_posix()
+
+
+def enqueue(album, mbid, folder=None):
+    """Queue a verified release for the Lidarr job. Raises if it cannot."""
+    mbid = str(uuid.UUID(mbid))
+    folder = library_folder(folder or album.get("folder"))
+    title = album.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("the album has no title")
+    release_group = mb_release(mbid)[1]
+    if not release_group:
+        raise ValueError("MusicBrainz did not give the release group id")
+    entry = queue_add({"release": mbid, "release_group": release_group,
+                       "folder": folder, "title": title,
+                       "queued": utc_now().isoformat()})
+    if entry.get("held"):
+        print(f"already queued but held: {entry['held']}\nAfter fixing it: "
+              f"scripts/mb_lidarr_import.py --retry {release_group}")
+        return
+    print(f"queued for Lidarr import: {folder} "
+          f"(release group {release_group})")
+
+
 def nfc(text):
     """Text exactly as written, apart from how accents are encoded."""
     if not isinstance(text, str):
@@ -1225,6 +1326,10 @@ def main(argv=None):
     command.add_argument("album", type=Path)
     command.add_argument("release_mbid")
     commands.add_parser("status").add_argument("release_mbid")
+    command = commands.add_parser("queue")
+    command.add_argument("album", type=Path)
+    command.add_argument("release_mbid")
+    command.add_argument("--folder", help=f"the files, under {MUSIC_ROOT}")
     args = parser.parse_args(argv)
     if args.command == "page" and not (args.output or args.publish):
         parser.error("page needs -o or --publish")
@@ -1246,6 +1351,14 @@ def main(argv=None):
             if result != "ok":
                 sys.exit(1)
             unpublish(album)
+            try:
+                enqueue(album, args.release_mbid)
+            except (OSError, ValueError) as error:
+                print(f"warning: not queued for Lidarr import: {error} "
+                      '(use "mb_seed.py queue")')
+            return
+        if args.command == "queue":
+            enqueue(album, args.release_mbid, args.folder)
             return
         if args.command == "check":
             started = utc_now().isoformat()

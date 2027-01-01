@@ -33,7 +33,7 @@ DOWNLOADER = "http://127.0.0.1:5005"
 CONTAINER = "lidarr-downloader"
 DL_BASE = "/mnt/media/downloads/complete/lidarr-ytdl"
 MUSIC_ROOT = "/mnt/media/music"
-PLEX_SSH = ["ssh", "-o", "BatchMode=yes", "-o", "HostKeyAlias=192.168.0.149", "jay@192.168.0.22"]
+PLEX_SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "HostKeyAlias=192.168.0.149", "jay@192.168.0.22"]
 PLEX_MUSIC_ROOT = "/data/media/music"  # same folder as MUSIC_ROOT, as Plex sees it
 
 LOOKUP = r"""
@@ -101,9 +101,12 @@ def plex_scan(folder_under_music):
     quoted = urllib.request.quote(path, safe="")
     remote = ('T=$(docker exec plex grep -o "PlexOnlineToken=\\"[^\\"]*\\"" '
               '"/config/Library/Application Support/Plex Media Server/Preferences.xml" | cut -d\\" -f2); '
-              '[ -n "$T" ] && curl -s -o /dev/null -w "%{http_code}" '
+              '[ -n "$T" ] && curl -s -m 30 -o /dev/null -w "%{http_code}" '
               f'"http://localhost:32400/library/sections/3/refresh?path={quoted}&X-Plex-Token=$T"')
-    r = subprocess.run(PLEX_SSH + [remote], capture_output=True, text=True)
+    try:
+        r = subprocess.run(PLEX_SSH + [remote], capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        return "timed out"
     return r.stdout.strip() or r.stderr.strip()[-120:]
 
 

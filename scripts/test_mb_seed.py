@@ -1310,7 +1310,8 @@ class VerifyNet(Net):
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name) / "mb"
         env = mock.patch.dict("os.environ",
-                              {"MB_PUBLISH_DIR": str(self.folder)})
+                              {"MB_PUBLISH_DIR": str(self.folder),
+                               "MB_QUEUE_FILE": str(Path(tmp.name) / "q.json")})
         env.start()
         self.addCleanup(env.stop)
 
@@ -1532,6 +1533,12 @@ class VerifyRemovesPageTest(VerifyNet):
     def names(self):
         return sorted(path.name for path in self.folder.iterdir())
 
+    def assertQuiet(self):
+        """Nothing said about pages; only the "not queued" warning."""
+        first, *rest = self.output.getvalue().splitlines()
+        self.assertEqual(first, "verify: ok")
+        self.assertTrue(all("not queued" in line for line in rest), rest)
+
     def index(self):
         return (self.folder / "index.html").read_text(encoding="utf-8")
 
@@ -1555,12 +1562,12 @@ class VerifyRemovesPageTest(VerifyNet):
 
     def test_nothing_published_says_and_creates_nothing(self):
         self.assertEqual(self.run_verify(), 0)
-        self.assertEqual(self.output.getvalue(), "verify: ok\n")
+        self.assertQuiet()
         self.assertFalse(self.folder.exists())
         self.publish(album(title="Other"))
         before = self.index()
         self.assertEqual(self.run_verify(), 0)
-        self.assertEqual(self.output.getvalue(), "verify: ok\n")
+        self.assertQuiet()
         self.assertEqual(self.names(), ["index.html", "other.html"])
         self.assertEqual(self.index(), before)
 

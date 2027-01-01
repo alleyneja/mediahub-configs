@@ -31,6 +31,7 @@ Scripts live in `scripts/` unless a path is given. Per-host logs: `~/logs/` (out
 | `permissions-monitor.sh` | prod, r9 | every 15 min | mode 000/777 files across the pool (forensics) | #permissions-issues (daily digest 08:07 via `permissions-digest-send.sh`) | `docs/permissions-monitor.md`, D12 |
 | `permissions-canary.sh` + `permissions-canary-rollup.sh` | prod | :11/:41 and daily 08:13 | NAS inode-eviction canary (is the lookupcache fix holding) | #permissions-issues | `docs/permissions-monitor.md` |
 | `lidarr-ytdl-audit.py` | prod | every 15 min | wrong-length YouTube-fallback tracks (deletes + bans) | #media-alerts | #80 |
+| `mb_lidarr_import.py` | prod | hourly :48 (`flock`) | queued MusicBrainz releases: once Lidarr has one, checks our files against the verified release, then adds that album and gets our files linked (never a partial or mismatched import of its own); notes waits over 48 h, holds, successes and an unreadable queue. Queue `~/.local/state/mb-lidarr-queue.json`; `touch ~/.local/state/mb-lidarr-import.PAUSE` stops it; log `~/logs/mb-lidarr-import.log` | #music-activity (webhook in `lidarr-ytdl-audit.env`) | `docs/musicbrainz-contribution.md`, #107 |
 | `stacks/arr-stack/scripts/notify-audio-mismatch.sh` | prod | on import | grabbed vs embedded audio language | #media-alerts | |
 | `update-restart-report.sh` | prod, r9, x51 | after daily unattended-upgrades | which services the updates restarted | #service-outages | `docs/os-updates.md`, #53 |
 | `adguard-sync-x51.py` | prod | hourly :17 | AdGuard replica sync | Kuma push 44 | |
@@ -101,6 +102,7 @@ Archived (not in use, kept for reference): `scripts/archive/verify-nvfbc.sh` (ol
 `#home-automation` (unwired), `#joyboy-alerts` (retired, still receives old Kuma posts).
 
 ## Change log
+- 2027-01-01: added `mb_lidarr_import.py` (hourly, #107). Why: after a release is verified on MusicBrainz, nothing else checked for it in Lidarr and imported our files.
 - 2026-12-16: added `flint-watch.sh` (hourly router reboot watch, #102) and moved `netmon.py`'s modem login to `192.168.100.1` after the router swap.
 - 2026-12-05: added Tautulli on r9 (`stacks/tautulli-r9`, `tautulli.lan` via caddy-r9). Why: Plex keeps no pause/partial-play/Live TV history and its logs rotate within a day; answering "who is paused and for how long" meant grepping `/:/timeline` lines by hand. Login in gitignored `stacks/tautulli-r9/tautulli-login.env` on r9. No Kuma monitor yet; no notification agents configured.
 - 2026-12-12: added Miru on r9 (`stacks/miru-r9`, `miru.lan`) as a one-month trial next to Tautulli. Why: Jay asked whether it could replace Tautulli; it is very new, so it runs alongside. Login in gitignored `stacks/miru-r9/miru-login.env` on r9. Stream guardrails disabled. Decide keep/delete about 2027-01-12.
