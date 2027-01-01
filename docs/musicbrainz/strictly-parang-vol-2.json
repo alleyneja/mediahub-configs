@@ -125,7 +125,8 @@
       "length_ms": 207830,
       "artist_credits": [
         {
-          "name": "Los Colores De Vividad"
+          "name": "Les Colores de Navidad",
+          "mbid": "06cc0aca-2be9-4ca4-abb3-d15e41e41ed2"
         }
       ]
     },
@@ -229,7 +230,7 @@
   },
   "check": {
     "result": "clear",
-    "time": "2027-01-01T05:07:30.543606+00:00",
-    "hash": "c9ef944d5e56e230b54f13ecabde778fdf7e74f074f872dbcdd941540ec50429"
+    "time": "2027-01-01T09:29:10.509838+00:00",
+    "hash": "3cb57581d69e71164bec04290f19f4c2fc37a3e7a3c577508b326786ff0f4461"
   }
 }
