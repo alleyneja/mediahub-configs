@@ -1,0 +1,205 @@
+{
+  "title": "Strictly Parang - The Best of Trinidad Parang, Vol 1",
+  "types": [
+    "album",
+    "compilation"
+  ],
+  "artist_credits": [
+    {
+      "name": "Various Artists",
+      "mbid": "89ad4ac3-39f7-470e-963a-56509c546377"
+    }
+  ],
+  "sources": [
+    "https://music.apple.com/us/album/strictly-parang-the-best-of-trinidad-parang-vol-1/332005233",
+    "https://www.deezer.com/album/6251917",
+    "https://api.deezer.com/album/6251917",
+    "https://musicbrainz.org/release/d25dc407-4f3a-49a9-bcdb-4be88e1653b2"
+  ],
+  "needs_review": [],
+  "tracks": [
+    {
+      "number": "1",
+      "title": "Le Anuncio",
+      "length_ms": 293376,
+      "artist_credits": [
+        {
+          "name": "Los Alumnos de San Juan",
+          "mbid": "f65de440-e8ce-47bc-b8f4-732478139db2"
+        }
+      ]
+    },
+    {
+      "number": "2",
+      "title": "Sereno Sereno",
+      "length_ms": 343776,
+      "artist_credits": [
+        {
+          "name": "Los Tocadores",
+          "mbid": "233858a5-0b09-41a0-a4fc-2e14b497fa59"
+        }
+      ]
+    },
+    {
+      "number": "3",
+      "title": "Por Primera Vez",
+      "length_ms": 259704,
+      "artist_credits": [
+        {
+          "name": "La Divina Pastora",
+          "mbid": "b8eb20db-8c00-4814-af83-43f066cb3bc4"
+        }
+      ]
+    },
+    {
+      "number": "4",
+      "title": "Burbujas de Amor",
+      "length_ms": 251472,
+      "artist_credits": [
+        {
+          "name": "Flores de San Jose",
+          "mbid": "416b2d62-47c6-438d-910c-34722d9b5284"
+        }
+      ]
+    },
+    {
+      "number": "5",
+      "title": "Galeron",
+      "length_ms": 299389,
+      "artist_credits": [
+        {
+          "name": "Rebuscar",
+          "mbid": "6c58fcae-7c1f-4423-a3ea-fbcba0ca6cc9"
+        }
+      ]
+    },
+    {
+      "number": "6",
+      "title": "La Gaita",
+      "length_ms": 304666,
+      "artist_credits": [
+        {
+          "name": "Lara Brothers",
+          "mbid": "2cc6647f-fdb0-495e-bf37-a3a15cfb289f"
+        }
+      ]
+    },
+    {
+      "number": "7",
+      "title": "Bolero Instrumental",
+      "length_ms": 125256,
+      "artist_credits": [
+        {
+          "name": "Los Buenos Parranderos",
+          "mbid": "4718578b-440c-45f7-981b-1526416e00a7"
+        }
+      ]
+    },
+    {
+      "number": "8",
+      "title": "Cantando Gloria",
+      "length_ms": 358920,
+      "artist_credits": [
+        {
+          "name": "Los Alumnos de San Juan",
+          "mbid": "f65de440-e8ce-47bc-b8f4-732478139db2"
+        }
+      ]
+    },
+    {
+      "number": "9",
+      "title": "Si To Pudiera",
+      "length_ms": 341376,
+      "artist_credits": [
+        {
+          "name": "Flores de San Jose",
+          "mbid": "416b2d62-47c6-438d-910c-34722d9b5284"
+        }
+      ]
+    },
+    {
+      "number": "10",
+      "title": "El Camino",
+      "length_ms": 291422,
+      "artist_credits": [
+        {
+          "name": "Los Buenos Parranderos",
+          "mbid": "4718578b-440c-45f7-981b-1526416e00a7"
+        }
+      ]
+    },
+    {
+      "number": "11",
+      "title": "La Historia Trinitaria",
+      "length_ms": 304392,
+      "artist_credits": [
+        {
+          "name": "La Divina Pastora",
+          "mbid": "b8eb20db-8c00-4814-af83-43f066cb3bc4"
+        }
+      ]
+    },
+    {
+      "number": "12",
+      "title": "Que Venga",
+      "length_ms": 453224,
+      "artist_credits": [
+        {
+          "name": "Lara Brothers",
+          "mbid": "2cc6647f-fdb0-495e-bf37-a3a15cfb289f"
+        }
+      ]
+    },
+    {
+      "number": "13",
+      "title": "Anda Parrandero",
+      "length_ms": 321264,
+      "artist_credits": [
+        {
+          "name": "Los Tocadores",
+          "mbid": "233858a5-0b09-41a0-a4fc-2e14b497fa59"
+        }
+      ]
+    },
+    {
+      "number": "14",
+      "title": "Don Alberto",
+      "length_ms": 203259,
+      "artist_credits": [
+        {
+          "name": "Rebuscar",
+          "mbid": "6c58fcae-7c1f-4423-a3ea-fbcba0ca6cc9"
+        }
+      ]
+    },
+    {
+      "number": "15",
+      "title": "Bring Back Sweet Parang",
+      "length_ms": 328464,
+      "artist_credits": [
+        {
+          "name": "Big B"
+        }
+      ]
+    }
+  ],
+  "status": "official",
+  "year": "2009",
+  "month": 10,
+  "day": 1,
+  "label": "Caribbean Music Group",
+  "label_mbid": "c87f8f34-3750-484a-9ac6-c5d548c11808",
+  "barcode": "602707857323",
+  "format": "Digital Media",
+  "new_artists": {
+    "Big B": {
+      "sort_name": "Big B",
+      "disambiguation": "Trinidad parang"
+    }
+  },
+  "check": {
+    "result": "unknown",
+    "time": "2027-01-01T04:37:41.729287+00:00",
+    "hash": "e49fb25b09460d46ddb940a0f3fb21a0ce95f505a9fd55fad44de91516f11325"
+  }
+}
