@@ -143,3 +143,40 @@ held"); queue it by hand if wanted, which is not limited. Why: a 366-track Juice
 the whole queue paused for 28h. Do not drop the filter above the one-pass step: a held,
 never-attempted album must not defer other albums' retries.
 Tests: `python3 patches/test_size_hold.py`.
+
+# Disk guard: never re-download a file already on disk (Dec 31, `disk_guard.py` + `processing.py`)
+
+Design: `docs/superpowers/specs/2026-12-31-ytdl-disk-guard-design.md`. Why: a Lidarr metadata
+refresh can swap an album's edition and unlink its files; the tracks show missing and the
+downloader fetched them all again (NITROUS Dec 12-13, Homecoming Dec 21).
+
+Just before an album's missing tracks are downloaded (`_apply_disk_guard` in
+`process_album_download`, so scheduler, hand-queued and client-grab albums alike), the artist's
+folder is searched for audio files Lidarr does not track:
+- **Clear match** (same title and version markers, within 3 s, one best copy: lossless, then
+  bitrate): linked in Lidarr with ManualImport, checked afterwards, not downloaded.
+- **Unsure** (right title, but length/version differs, two equal copies, no known length): not
+  downloaded, and named once in #media-alerts ("Maybe already on disk"; remembered in
+  `/config/disk_guard_reported.json`). Queueing by hand does not override this: link the file in
+  Lidarr, or move it out of the artist's folder.
+- **Check failed** (Lidarr or `/music` unreadable or empty): nothing is downloaded for that album
+  this run; logged as an album error, retried after the normal cooldown.
+
+Details: a qualifier that only repeats the album's name ("- Homecoming Live") is not a version
+difference. Files from another live/remix album are never a clear match. On a Various Artists
+album, and for "Intro"/"Interlude"/"Skit" titles, only files of that same album count. Two tracks with the same title and length need the
+file's track-number tag. Lidarr's quality field is worked out from the file, because asking
+Lidarr (GET manualimport) took 42 s for 80 files and the app gives up at 30 s.
+
+Not covered: pasting a YouTube URL for one track, and playlist imports (both explicit choices).
+
+Linked files are safe from cleanup: the downloader only deletes its staging folder, and the audit
+deletes only files more than 10 s off MusicBrainz (linked ones are within 3 s). The audit's
+`link_unlinked` now skips tracks that already have a file, or it could have swapped a linked
+original for the leftover YouTube copy.
+
+Off: `DISK_GUARD=false` in the compose `environment`. It is not an app-config key because the
+app's `load_config` drops keys it does not know from `config.json`.
+Tests, each on its own: `python3 -m unittest test_disk_guard`, `python3 -m unittest
+test_disk_guard_wiring` (from `patches/`), `python3 scripts/test_lidarr_ytdl_audit.py`.
+New bind mount: needs `docker compose up -d`. **Rollback:** the off switch, or `git revert`.

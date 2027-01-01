@@ -1,6 +1,11 @@
---- patches/processing.py.orig	2026-10-15 12:13:50.000000000 -0500
-+++ patches/processing.py	2026-12-07 17:58:25.817518670 -0600
-@@ -11,8 +11,10 @@
+--- patches/processing.py.orig	2026-12-31 19:15:36.797580692 -0600
++++ patches/processing.py	2026-12-31 19:27:32.433329249 -0600
+@@ -7,12 +7,15 @@
+ 
+ import contextvars
+ import copy
++import json
+ import logging
  import os
  import re
  import shutil
@@ -11,7 +16,7 @@
  import uuid
  
  import logutil
-@@ -22,7 +24,10 @@
+@@ -22,7 +25,10 @@
  )
  from models import CandidateOutcome
  from downloader import (
@@ -22,16 +27,17 @@
      download_youtube_candidate,
      album_from_ytmusic_hint,
      find_album_on_ytmusic,
-@@ -30,6 +35,8 @@
+@@ -30,6 +36,9 @@
      search_youtube_candidates,
  )
  from fingerprint import fingerprint_track, verify_fingerprint
 +from match_guard import upload_names_track, too_long  # PATCHED (#92, #95)
 +from edition_guard import skips_owned_titles  # PATCHED (Dec 4 2026)
++import disk_guard  # PATCHED (Dec 31 2026)
  from lidarr import get_valid_release_id, lidarr_request, lidarr_request_with_retry
  from metadata import (
      apply_replaygain_tags,
-@@ -479,7 +486,22 @@
+@@ -479,7 +488,22 @@
      """
      keys = ("trackNumber", "absoluteTrackNumber")
      if _is_multi_disc(album_tracks):
@@ -55,7 +61,7 @@
      for key in keys:
          try:
              number = int(track.get(key))
-@@ -725,8 +747,12 @@
+@@ -725,8 +749,12 @@
              {} if (force or ignore_backoff)
              else _compute_deferred_tracks(album_id, tracks, cfg)
          )
@@ -69,7 +75,130 @@
          )
  
          if len(tracks_to_download) == 0:
-@@ -1203,7 +1229,71 @@
+@@ -746,6 +774,32 @@
+                 "album_path": skip_path,
+             }
+ 
++        # PATCHED (Dec 31 2026): a file already on disk is linked, never fetched again.
++        # Every automatic path (scheduler, queue, hand-queued album, client grab) ends here.
++        if not force and os.getenv("DISK_GUARD", "true").lower() != "false":
++            try:
++                tracks_to_download = _apply_disk_guard(
++                    album, tracks, tracks_to_download, cfg, state,
++                )
++            except disk_guard.GuardError as exc:
++                if state.get("stop"):
++                    return {"stopped": True}
++                logger.error(
++                    "Disk check failed for %s - %s, downloading nothing: %s",
++                    artist_name, album_title, exc,
++                )
++                _log_album_error(
++                    album_id, album_title, artist_name,
++                    f"Disk check failed, nothing downloaded: {exc}",
++                )
++                return {"error": f"Disk check failed: {exc}"}
++            if not tracks_to_download:
++                return {
++                    "success": True,
++                    "message": "Already on disk",
++                    "album_path": "",
++                }
++
+         # A pre-existing artist folder (e.g. created by Lidarr/root) can
+         # block creating the new album subfolder. Best-effort relax it to
+         # group-writable first (no-op unless we own it). (Issue #66.)
+@@ -1056,6 +1110,89 @@
+             _active_states.pop(album_id, None)
+ 
+ 
++_DISK_GUARD_REPORTED = "/config/disk_guard_reported.json"
++
++
++def _apply_disk_guard(album, tracks, wanted, cfg, state):
++    """Tracks still to download once files already on disk are accounted for.
++
++    Clear matches are linked in Lidarr. Unsure ones, and links that did not
++    take, are left alone and reported once on Discord. See disk_guard.py.
++    Raises disk_guard.GuardError when Lidarr or the library can't be read.
++    """
++    album_id, album_title = album["id"], album["title"]
++    artist_name = album["artist"]["artistName"]
++    library = cfg.get("lidarr_path", "") or ""
++    if not library:
++        raise disk_guard.GuardError("LIDARR_PATH is not set")
++    plan = disk_guard.find(album, tracks, wanted, lidarr_request, library)
++    if not plan.links and not plan.unsure:
++        return wanted
++    linked = disk_guard.link(
++        album, plan, lidarr_request, stopped=lambda: bool(state.get("stop")),
++    )
++    held = list(plan.unsure)
++    for track, file in plan.links:
++        if track["id"] in linked:
++            logger.info("Already on disk, linked: '%s' <- %s", track["title"], file["rel"])
++        else:
++            held.append((track, file, "Lidarr did not accept the file"))
++    for track, file, why in held:
++        logger.warning(
++            "Maybe already on disk, not downloaded: '%s' <- %s (%s)",
++            track["title"], file["rel"], why,
++        )
++    _report_disk_guard_held(album, held)
++    handled = {id(track) for track, _ in plan.links} | {id(t) for t, _, _ in held}
++    remaining = [t for t in wanted if id(t) not in handled]
++    models.add_log(  # also what the scheduler's retry cooldown keys off
++        log_type="download_skipped",
++        album_id=album_id,
++        album_title=album_title,
++        artist_name=artist_name,
++        details=(
++            f"Already on disk: {len(linked)} track(s) linked, {len(held)} unsure"
++            f" and left alone, {len(remaining)} to download"
++        ),
++    )
++    return remaining
++
++
++def _report_disk_guard_held(album, held):
++    """One Discord notice per held track, remembered across restarts."""
++    try:
++        with open(_DISK_GUARD_REPORTED) as f:
++            reported = set(json.load(f))
++    except (OSError, ValueError):
++        reported = set()
++    keys = {f"{album['id']}|{t['title']}|{t.get('duration')}": (t, file, why)
++            for t, file, why in held}
++    new = {k: v for k, v in keys.items() if k not in reported}
++    if not new:
++        return
++    lines = [f"- {t['title']}: {file['rel']} ({why})" for t, file, why in new.values()]
++    more = f"\n(+{len(lines) - 10} more)" if len(lines) > 10 else ""
++    send_notifications(
++        f"Maybe already on disk, not downloaded: {len(new)} track(s)",
++        log_type="album_error",
++        embed_data={
++            "title": "Maybe already on disk, not downloaded",
++            "description": (
++                f"{album['artist']['artistName']} - {album['title']}: an untracked"
++                " file has the right title but may be another version. Link it in"
++                " Lidarr, or move it out of the artist's folder to allow the"
++                " download:\n" + "\n".join(lines[:10]) + more
++            )[:4000],
++            "color": 0x95A5A6,
++        },
++    )
++    try:
++        with open(_DISK_GUARD_REPORTED, "w") as f:
++            json.dump(sorted(reported | set(new)), f)
++    except OSError as exc:
++        logger.warning("Could not save %s: %s", _DISK_GUARD_REPORTED, exc)
++
++
+ _AUDIO_EXTS = (".mp3", ".m4a", ".opus", ".flac", ".aac", ".ogg")
+ 
+ 
+@@ -1203,7 +1340,71 @@
      return last_failure + wait
  
  
@@ -142,7 +271,7 @@
      """Filter tracks that need downloading.
  
      ``deferred`` is an optional map from _compute_deferred_tracks of tracks
-@@ -1218,6 +1308,8 @@
+@@ -1218,6 +1419,8 @@
                  continue
              if deferred and t.get("title", "") in deferred:
                  continue
@@ -151,7 +280,7 @@
              track_num = _track_number(t, tracks)
              track_title = t["title"]
              sanitized_track = sanitize_filename(track_title)
-@@ -1327,12 +1419,14 @@
+@@ -1327,12 +1530,14 @@
  
      if not dl_result.get("success"):
          track_state["last_download_error"] = dl_result.get("error_message", "")
@@ -166,7 +295,7 @@
      audio_ext = load_config().get("audio_format", "mp3")
      actual_file = attempt_temp + f".{audio_ext}"
      if not os.path.exists(actual_file):
-@@ -1345,6 +1439,159 @@
+@@ -1345,6 +1550,159 @@
      return dl_result, actual_file
  
  
@@ -326,7 +455,7 @@
  def _build_candidate_attempt(
      candidate, outcome, expected_recording_id,
      fp_data=None, error_message="",
-@@ -1770,6 +2017,31 @@
+@@ -1770,6 +2128,31 @@
                  _cleanup_temp_files(held_unverified[2])
              held_unverified = None
  
@@ -358,7 +487,7 @@
          for ci, candidate in _iter_candidates():
              if _skip_check():
                  _drop_held_unverified()
-@@ -1807,6 +2079,37 @@
+@@ -1807,6 +2190,37 @@
                  f"temp_{track_num:02d}_{uuid.uuid4().hex[:8]}",
              )
  
@@ -396,7 +525,7 @@
              dl_out = _download_candidate_threaded(
                  candidate, attempt_temp, progress_hook,
                  _skip_check, track_state,
-@@ -1837,6 +2140,67 @@
+@@ -1837,6 +2251,67 @@
              dl_result, actual_file = dl_out
  
              any_downloaded = True
@@ -464,7 +593,7 @@
              track_state["status"] = "tagging"
              track_state["youtube_url"] = dl_result.get(
                  "youtube_url", "",
-@@ -1865,6 +2229,10 @@
+@@ -1865,6 +2340,10 @@
                      accept_score_threshold=cfg.get(
                          "acoustid_accept_score", 0.98,
                      ),
@@ -475,7 +604,7 @@
                  )
  
                  if vresult is None:
-@@ -1910,6 +2278,31 @@
+@@ -1910,6 +2389,31 @@
                      )
                  elif vresult["status"] == "mismatch":
                      mismatch_fp = vresult["fp_data"]
@@ -507,7 +636,7 @@
                      with _results_lock:
                          verify_stats["mismatch_count"] += 1
                          mismatch_score = float(
-@@ -1991,6 +2384,49 @@
+@@ -1991,6 +2495,49 @@
                          "   AcoustID has no data for '%s'; kept (official"
                          " album playlist)", track_title,
                      )
@@ -557,7 +686,7 @@
                  elif vresult["status"] == "unverified":
                      candidate_attempts_buf.append(
                          _build_candidate_attempt(
-@@ -2030,7 +2466,18 @@
+@@ -2030,7 +2577,18 @@
                          fp_data=fp_data,
                      )
                  )
@@ -576,7 +705,7 @@
              _drop_held_unverified()
              file_size, td_id = _accept_track_file(
                  actual_file, track_num, sanitized_track,
-@@ -2056,6 +2503,68 @@
+@@ -2056,6 +2614,68 @@
              accepted = True
              break
  
@@ -645,7 +774,7 @@
          low_score_fallback = False
          # Note: best_unverified_candidate is only ever assigned in the
          # AcoustID "unverified" branch (where no fingerprint match exists).
-@@ -2130,6 +2639,10 @@
+@@ -2130,6 +2750,10 @@
                              expected_recording_id,
                          )
                      )
@@ -656,7 +785,7 @@
                      track_state["status"] = "tagging"
                      track_state["youtube_url"] = fb_result.get(
                          "youtube_url", "",
-@@ -2341,6 +2854,32 @@
+@@ -2341,6 +2965,32 @@
      return lines
  
  
@@ -689,7 +818,7 @@
  def _verify_summary_lines(verify_stats, verified_total):
      """Build (plain_field_value, md2_lines) describing AcoustID stats.
  
-@@ -2354,7 +2893,9 @@
+@@ -2354,7 +3004,9 @@
      best_rejected = verify_stats.get("best_rejected_score", 0.0)
      scores = verify_stats.get("accepted_acoustid_scores", [])
  
@@ -700,7 +829,7 @@
          return None, []
  
      parts = []
-@@ -2367,6 +2908,17 @@
+@@ -2367,6 +3019,17 @@
          parts.append(f"{mismatches} auto-banned")
      if best_rejected > 0:
          parts.append(f"best rejected {best_rejected:.2f}")

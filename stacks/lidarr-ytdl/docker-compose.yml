@@ -37,6 +37,9 @@ services:
       - ./patches/scheduler.py:/app/scheduler.py:ro
       # Duplicate-edition guard imported by scheduler.py (patches/edition_guard.py).
       - ./patches/edition_guard.py:/app/edition_guard.py:ro
+      # Never re-download a file already on disk, imported by processing.py (patches/README.md).
+      # Off switch: DISK_GUARD=false in `environment`.
+      - ./patches/disk_guard.py:/app/disk_guard.py:ro
       # Right-song guard (#92): an AcoustID id mismatch must be the same song by
       # the same artist, and an unidentified upload's title must name the track.
       # Re-diff fingerprint.py against patches/fingerprint.py.orig on any bump.

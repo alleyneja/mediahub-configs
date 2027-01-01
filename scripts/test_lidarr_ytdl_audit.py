@@ -116,5 +116,29 @@ class Stranded(unittest.TestCase):
         self.assertEqual(audit.stranded_downloads("/nonexistent/dir"), [])
 
 
+class LinkUnlinked(unittest.TestCase):
+    def test_spare_copy_never_replaces_a_linked_file(self):
+        """After the disk guard links an original, the old YouTube copy is the untracked one."""
+        def item(path, tid):
+            return {"path": path, "album": {"id": 9}, "tracks": [{"id": tid}], "artist": {"id": 3},
+                    "albumReleaseId": 71, "quality": {}}
+
+        def http(method, url, headers=None, body=None):
+            if "/manualimport" in url:
+                return [item("/m/01 - A.mp3", 1), item("/m/02 - B.mp3", 2)]
+            if "/trackfile" in url:
+                return [{"path": "/m/A.flac"}]
+            if "/track?" in url:
+                return [{"id": 1, "hasFile": True}, {"id": 2, "hasFile": False}]
+            posts.append(body)
+        posts, real, sleep = [], audit.http, audit.time.sleep
+        audit.http, audit.time.sleep = http, lambda s: None
+        try:
+            self.assertEqual(audit.link_unlinked(9, "/m", {}, True), 1)
+        finally:
+            audit.http, audit.time.sleep = real, sleep
+        self.assertEqual([f["trackIds"] for f in posts[0]["files"]], [[2]])
+
+
 if __name__ == "__main__":
     unittest.main()

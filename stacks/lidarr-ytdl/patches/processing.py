@@ -7,6 +7,7 @@ the download queue.
 
 import contextvars
 import copy
+import json
 import logging
 import os
 import re
@@ -37,6 +38,7 @@ from downloader import (
 from fingerprint import fingerprint_track, verify_fingerprint
 from match_guard import upload_names_track, too_long  # PATCHED (#92, #95)
 from edition_guard import skips_owned_titles  # PATCHED (Dec 4 2026)
+import disk_guard  # PATCHED (Dec 31 2026)
 from lidarr import get_valid_release_id, lidarr_request, lidarr_request_with_retry
 from metadata import (
     apply_replaygain_tags,
@@ -772,6 +774,32 @@ def process_album_download(
                 "album_path": skip_path,
             }
 
+        # PATCHED (Dec 31 2026): a file already on disk is linked, never fetched again.
+        # Every automatic path (scheduler, queue, hand-queued album, client grab) ends here.
+        if not force and os.getenv("DISK_GUARD", "true").lower() != "false":
+            try:
+                tracks_to_download = _apply_disk_guard(
+                    album, tracks, tracks_to_download, cfg, state,
+                )
+            except disk_guard.GuardError as exc:
+                if state.get("stop"):
+                    return {"stopped": True}
+                logger.error(
+                    "Disk check failed for %s - %s, downloading nothing: %s",
+                    artist_name, album_title, exc,
+                )
+                _log_album_error(
+                    album_id, album_title, artist_name,
+                    f"Disk check failed, nothing downloaded: {exc}",
+                )
+                return {"error": f"Disk check failed: {exc}"}
+            if not tracks_to_download:
+                return {
+                    "success": True,
+                    "message": "Already on disk",
+                    "album_path": "",
+                }
+
         # A pre-existing artist folder (e.g. created by Lidarr/root) can
         # block creating the new album subfolder. Best-effort relax it to
         # group-writable first (no-op unless we own it). (Issue #66.)
@@ -1080,6 +1108,89 @@ def process_album_download(
         with queue_lock:
             state.update(_make_download_state())
             _active_states.pop(album_id, None)
+
+
+_DISK_GUARD_REPORTED = "/config/disk_guard_reported.json"
+
+
+def _apply_disk_guard(album, tracks, wanted, cfg, state):
+    """Tracks still to download once files already on disk are accounted for.
+
+    Clear matches are linked in Lidarr. Unsure ones, and links that did not
+    take, are left alone and reported once on Discord. See disk_guard.py.
+    Raises disk_guard.GuardError when Lidarr or the library can't be read.
+    """
+    album_id, album_title = album["id"], album["title"]
+    artist_name = album["artist"]["artistName"]
+    library = cfg.get("lidarr_path", "") or ""
+    if not library:
+        raise disk_guard.GuardError("LIDARR_PATH is not set")
+    plan = disk_guard.find(album, tracks, wanted, lidarr_request, library)
+    if not plan.links and not plan.unsure:
+        return wanted
+    linked = disk_guard.link(
+        album, plan, lidarr_request, stopped=lambda: bool(state.get("stop")),
+    )
+    held = list(plan.unsure)
+    for track, file in plan.links:
+        if track["id"] in linked:
+            logger.info("Already on disk, linked: '%s' <- %s", track["title"], file["rel"])
+        else:
+            held.append((track, file, "Lidarr did not accept the file"))
+    for track, file, why in held:
+        logger.warning(
+            "Maybe already on disk, not downloaded: '%s' <- %s (%s)",
+            track["title"], file["rel"], why,
+        )
+    _report_disk_guard_held(album, held)
+    handled = {id(track) for track, _ in plan.links} | {id(t) for t, _, _ in held}
+    remaining = [t for t in wanted if id(t) not in handled]
+    models.add_log(  # also what the scheduler's retry cooldown keys off
+        log_type="download_skipped",
+        album_id=album_id,
+        album_title=album_title,
+        artist_name=artist_name,
+        details=(
+            f"Already on disk: {len(linked)} track(s) linked, {len(held)} unsure"
+            f" and left alone, {len(remaining)} to download"
+        ),
+    )
+    return remaining
+
+
+def _report_disk_guard_held(album, held):
+    """One Discord notice per held track, remembered across restarts."""
+    try:
+        with open(_DISK_GUARD_REPORTED) as f:
+            reported = set(json.load(f))
+    except (OSError, ValueError):
+        reported = set()
+    keys = {f"{album['id']}|{t['title']}|{t.get('duration')}": (t, file, why)
+            for t, file, why in held}
+    new = {k: v for k, v in keys.items() if k not in reported}
+    if not new:
+        return
+    lines = [f"- {t['title']}: {file['rel']} ({why})" for t, file, why in new.values()]
+    more = f"\n(+{len(lines) - 10} more)" if len(lines) > 10 else ""
+    send_notifications(
+        f"Maybe already on disk, not downloaded: {len(new)} track(s)",
+        log_type="album_error",
+        embed_data={
+            "title": "Maybe already on disk, not downloaded",
+            "description": (
+                f"{album['artist']['artistName']} - {album['title']}: an untracked"
+                " file has the right title but may be another version. Link it in"
+                " Lidarr, or move it out of the artist's folder to allow the"
+                " download:\n" + "\n".join(lines[:10]) + more
+            )[:4000],
+            "color": 0x95A5A6,
+        },
+    )
+    try:
+        with open(_DISK_GUARD_REPORTED, "w") as f:
+            json.dump(sorted(reported | set(new)), f)
+    except OSError as exc:
+        logger.warning("Could not save %s: %s", _DISK_GUARD_REPORTED, exc)
 
 
 _AUDIO_EXTS = (".mp3", ".m4a", ".opus", ".flac", ".aac", ".ogg")
