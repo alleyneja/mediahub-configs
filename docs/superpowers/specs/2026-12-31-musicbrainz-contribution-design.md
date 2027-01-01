@@ -39,3 +39,14 @@ Paramininos.
 
 ## Left to the builder
 Script layout, input format, how the Lidarr follow-up is checked.
+
+## Addendum (approved Dec 31 2026)
+
+**Post-submit check.** `verify album.json RELEASE_MBID` compares the MB release with album.json: title, date,
+barcode, track count, order, titles, lengths, credited names and join phrases, artist ids on tracks AND on
+recordings. A linked credit must have that id. An unlinked credit must be an artist whose disambiguation matches
+`new_artists`; anything else is flagged. An unreadable or busy response is "unknown", never "ok". Read-only.
+Exit non-zero unless ok. Why: the first release picked two same-name artists by mistake.
+
+**Permanent address.** `page --publish` writes the page to `/srv/docker/caddy/config/mb/<slug>.html` and rebuilds
+an index there, served by Caddy at `https://mb.lan/`. Same gates as `page`. Only these pages are served.
