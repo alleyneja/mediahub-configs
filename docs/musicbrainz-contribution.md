@@ -57,20 +57,20 @@ data). The import route for the audio itself is in
    - A credit that is probably another one's act takes only `{"credit_as": "<that name>"}`:
      it gets no link, and the page says the owner has to decide.
 
-   Re-run `check`, build the page (next step) and the owner opens each "Add artist" link,
-   confirms the artist is not already there, presses "Enter edit" and sends back the new
+   Re-run `check`, build the page (next step) and the owner opens `https://mb.lan/`, follows
+   each "Add artist" link, confirms the artist is not already there, presses "Enter edit" and sends back the new
    artist links. Add those `mbid`s to the credits, check again and build a new page: only
    that page is used for the release.
 
-5. **Page:** `scripts/mb_seed.py page docs/musicbrainz/<album>.json -o ~/<album>.html`.
-   Write the `.html` outside the repo. It needs a clear check from the last 24 hours on the
-   unchanged file.
+5. **Page:** `scripts/mb_seed.py page docs/musicbrainz/<album>.json --publish`.
+   It needs a clear check from the last 24 hours on the unchanged file. The page is listed at
+   `https://mb.lan/` (served by Caddy). Publishing an album with the same title replaces its page.
 
 6. **Owner submits.** Re-run `check` right before submitting, as someone may have added
    the release since. Then:
    - Log in at musicbrainz.org first, in the same browser.
-   - Open the page and press "Open in MusicBrainz".
-   - MusicBrainz asks you to confirm a form sent from "null" (that is our local file):
+   - Open `https://mb.lan/`, pick the album and press "Open in MusicBrainz".
+   - MusicBrainz asks you to confirm a form sent from `https://mb.lan` (that is our page):
      press Continue.
    - If it says "This page has expired", go back to our page and press the button again.
    - Compare every field. Pick the label from the search results.

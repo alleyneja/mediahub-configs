@@ -320,6 +320,15 @@ gym.lan {
     reverse_proxy opengym-web:80
 }
 
+# MusicBrainz "Add release" pages (#107), written by
+# `scripts/mb_seed.py page album.json --publish`. No browse: only the pages
+# and their index are served.
+mb.lan {
+    tls internal
+    root * /config/mb
+    file_server
+}
+
 # ─────────────────────────────────────────
 # FRONT-DOOR CANARY
 # ─────────────────────────────────────────

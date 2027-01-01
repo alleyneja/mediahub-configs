@@ -5,6 +5,7 @@
   (research the album, add "sources", settle and empty "needs_review")
   mb_seed.py check album.json             look for duplicates on MusicBrainz
   mb_seed.py page album.json -o page.html a person opens this, checks and submits
+  mb_seed.py page album.json --publish    the same, served at https://mb.lan/
   mb_seed.py verify album.json MBID       does the entered release match the file?
   mb_seed.py status RELEASE_MBID          does MusicBrainz / Lidarr have it yet?
 
@@ -27,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -38,6 +40,9 @@ from pathlib import Path
 MB_API = "https://musicbrainz.org/ws/2/"
 USER_AGENT = ("mediahub-mb-seed/0.1 "
               "(https://github.com/alleyneja/mediahub-configs)")
+PUBLISH_DIR = "/srv/docker/caddy/config/mb"  # MB_PUBLISH_DIR overrides
+PUBLISH_URL = "https://mb.lan/"
+PAGE_TITLE = "Add to MusicBrainz: "
 MB_INTERVAL = 1.0  # MusicBrainz allows one request a second
 TRIES = 3
 LENGTH_SLACK_MS = 1000  # a length retyped as m:ss loses the fraction
@@ -431,7 +436,7 @@ def render_page(fields, title, links=(), notes=()):
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Add to MusicBrainz: {heading}</title>
+<title>{PAGE_TITLE}{heading}</title>
 </head>
 <body>
 <h1>{heading}</h1>
@@ -444,6 +449,69 @@ saved until you check every field there and click "Enter edit" yourself.</p>
 </body>
 </html>
 """
+
+
+def slug(title):
+    """A file name for the title: a-z, 0-9 and hyphens, never "index"."""
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore")
+    name = re.sub(r"[^a-z0-9]+", "-", plain.decode().lower())[:80].strip("-")
+    if not name:  # no Latin letters at all
+        return "album-" + hashlib.sha256(title.encode()).hexdigest()[:8]
+    return "index-album" if name == "index" else name
+
+
+def write_public(path, text):
+    """Replace the file in one step, readable by the web server's user."""
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".",
+                                         suffix=".tmp")
+    try:
+        with open(handle, "w", encoding="utf-8") as output:
+            output.write(text)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def render_index(folder):
+    """Links to every published page in the folder, by album title."""
+    pages = []
+    for path in folder.glob("*.html"):
+        if path.name == "index.html":
+            continue
+        found = re.search(f"<title>{PAGE_TITLE}(.*?)</title>",
+                          path.read_text(encoding="utf-8"), re.S)
+        title = html.unescape(found[1]) if found else path.stem
+        pages.append((title.casefold(), title, path.name))
+    items = "\n".join(
+        f'<li><a href="{urllib.parse.quote(name)}">{html.escape(title)}</a></li>'
+        for _, title, name in sorted(pages))
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Albums to add to MusicBrainz</title>
+</head>
+<body>
+<h1>Albums to add to MusicBrainz</h1>
+<ul>
+{items}
+</ul>
+</body>
+</html>
+"""
+
+
+def publish(title, text):
+    """Write the page and a new index to the served folder. Returns the path."""
+    folder = Path(os.environ.get("MB_PUBLISH_DIR") or PUBLISH_DIR)
+    folder.mkdir(parents=True, exist_ok=True)
+    if folder.stat().st_mode & 0o755 != 0o755:
+        folder.chmod(0o755)
+    path = folder / f"{slug(title)}.html"
+    write_public(path, text)
+    write_public(folder / "index.html", render_index(folder))
+    return path
 
 
 _last_request = time.monotonic()
@@ -1041,8 +1109,12 @@ def main(argv=None):
     for name, source in (("draft", "folder"), ("page", "album")):
         command = commands.add_parser(name)
         command.add_argument(source, type=Path)
-        command.add_argument("-o", "--output", type=Path, required=True)
+        command.add_argument("-o", "--output", type=Path,
+                             required=name == "draft")
         if name == "page":
+            command.add_argument(
+                "--publish", action="store_true",
+                help=f"put the page at {PUBLISH_URL}")
             command.add_argument(
                 "--force", action="store_true",
                 help="make the page without a clear duplicate check")
@@ -1052,6 +1124,8 @@ def main(argv=None):
     command.add_argument("release_mbid")
     commands.add_parser("status").add_argument("release_mbid")
     args = parser.parse_args(argv)
+    if args.command == "page" and not (args.output or args.publish):
+        parser.error("page needs -o or --publish")
 
     try:
         if args.command == "status":
@@ -1086,6 +1160,11 @@ def main(argv=None):
                 require_clear_check(album)
             text = render_page(fields, album["title"],
                                *new_artist_links(album))
+            if args.publish:
+                path = publish(album["title"], text)
+                print(f"published {path} as {PUBLISH_URL}{path.name}")
+                if not args.output:
+                    return
         # "x": a draft must not wipe an album.json someone has researched.
         mode = "x" if args.command == "draft" else "w"
         with args.output.open(mode, encoding="utf-8") as output:

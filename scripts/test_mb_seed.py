@@ -4,6 +4,7 @@ import copy
 import datetime
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -421,6 +422,90 @@ class CliTest(unittest.TestCase):
                     mb_seed.main(["draft", tmp, "-o", str(out)])
             self.assertIn("exists", str(caught.exception))
             self.assertEqual(out.read_text(encoding="utf-8"), "researched")
+
+
+class PublishTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.src = self.tmp / "album.json"
+        self.folder = self.tmp / "config" / "mb"
+        env = mock.patch.dict("os.environ",
+                              {"MB_PUBLISH_DIR": str(self.folder)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(os.umask, os.umask(0o077))
+
+    def publish(self, data, *extra):
+        self.src.write_text(json.dumps(data), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            mb_seed.main(["page", str(self.src), "--publish", *extra])
+
+    def names(self):
+        return sorted(path.name for path in self.folder.iterdir())
+
+    def index(self):
+        return (self.folder / "index.html").read_text(encoding="utf-8")
+
+    def test_publishes_page_and_index_readable_by_caddy(self):
+        self.publish(checked(album()))
+        self.assertEqual(self.names(), ["index.html", "parang-lime.html"])
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o755)
+        for path in self.folder.iterdir():
+            self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(links(self.index())[0][0]["href"], "parang-lime.html")
+        self.assertIn(">Parang Lime</a>", self.index())
+
+    def test_index_lists_every_page_with_titles_escaped(self):
+        self.publish(checked(album()))
+        self.publish(checked(album(title='<b>"Soca" & Parang')))
+        self.publish(checked(album()))  # again: replaced, not listed twice
+        self.assertEqual([a["href"] for a, _ in links(self.index())],
+                         ["b-soca-parang.html", "parang-lime.html"])
+        self.assertIn("&lt;b&gt;&quot;Soca&quot; &amp; Parang</a>",
+                      self.index())
+        self.assertNotIn("<b>", self.index())
+
+    def test_slug_cannot_escape_or_replace_the_index(self):
+        for title, slug in (("../../etc/passwd", "etc-passwd"),
+                            ("Index", "index-album"),
+                            ("Ni\u00f1o: Vol. 2", "nino-vol-2")):
+            self.assertEqual(mb_seed.slug(title), slug)
+        self.assertRegex(mb_seed.slug("\u6771\u4eac"), r"^album-[0-9a-f]{8}$")
+        self.assertNotEqual(mb_seed.slug("\u6771"), mb_seed.slug("\u4eac"))
+        self.assertLessEqual(len(mb_seed.slug("a" * 500)), 80)
+
+    def test_same_gates_as_page(self):
+        for data in (album(), checked(album(), hours=25),
+                     checked(album(needs_review=["year"]))):
+            with self.assertRaises(SystemExit):
+                self.publish(data)
+        self.assertFalse(self.folder.exists())
+        self.publish(album(), "--force")
+        self.assertIn("parang-lime.html", self.names())
+
+    def test_output_also_written_if_asked(self):
+        out = self.tmp / "copy.html"
+        self.publish(checked(album()), "-o", str(out))
+        self.assertEqual(out.read_bytes(),
+                         (self.folder / "parang-lime.html").read_bytes())
+
+    def test_page_needs_output_or_publish(self):
+        self.src.write_text(json.dumps(checked(album())), encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                mb_seed.main(["page", str(self.src)])
+
+    def test_failed_write_keeps_the_old_page(self):
+        self.publish(checked(album()))
+        before = (self.folder / "parang-lime.html").read_bytes()
+        with mock.patch("os.replace", side_effect=OSError("full")):
+            with self.assertRaises(SystemExit):
+                self.publish(checked(album(year="2011")))
+        self.assertEqual((self.folder / "parang-lime.html").read_bytes(),
+                         before)
+        self.assertEqual(self.names(), ["index.html", "parang-lime.html"])
 
 
 class BlankCreditTest(unittest.TestCase):
