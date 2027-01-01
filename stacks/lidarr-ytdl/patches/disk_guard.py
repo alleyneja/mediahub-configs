@@ -24,8 +24,10 @@ TOLERANCE = 3.0  # seconds between the file and the length Lidarr lists
 AUDIO_EXTS = (".mp3", ".flac", ".m4a", ".opus", ".ogg", ".aac", ".wav", ".wma", ".ape", ".aiff", ".wv")
 VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377"
 
-# links: [(track, file)]; unsure: [(track, file, reason)]
-Plan = namedtuple("Plan", "links unsure")
+# links: [(track, file)]; unsure: [(track, file, reason)]; not_free: rel paths of clear matches
+# that could not be linked only because nothing shows they belong to nobody
+Plan = namedtuple("Plan", "links unsure not_free")
+NOT_FREE = "may be linked to another artist"
 
 
 class GuardError(Exception):
@@ -201,8 +203,8 @@ def match(wanted, tracks, files, album, artist="", various=False):
 
     wanted: the tracks about to be downloaded (Lidarr dicts). tracks: all of the album's.
     files: the artist's untracked files: rel (path inside the artist folder), title, album,
-    track, disc (tags, may be empty), length (s), lossless, bitrate (kbps), unmapped
-    (Lidarr itself lists the file as belonging to nothing; only such a file is linked).
+    track, disc (tags, may be empty), length (s), lossless, bitrate (kbps), free (known to
+    be linked to no artist; only such a file is linked), owner (why it is not free).
     """
     judged = {}
     for track in tracks:
@@ -211,13 +213,14 @@ def match(wanted, tracks, files, album, artist="", various=False):
             if verdict[0] != "none":
                 judged.setdefault(id(track), []).append((file, *verdict))
 
-    links, unsure, used = [], [], set()
+    links, unsure, used, not_free = [], [], set(), set()
     settled = set()  # files that are plainly some track of this album
     for track in tracks:
         settled |= {f["rel"] for f, v, _ in judged.get(id(track), []) if v == "clear"}
     for track in wanted:
         fits = [f for f, v, _ in judged.get(id(track), []) if v == "clear" and f["rel"] not in used]
-        clear = [f for f in fits if f.get("unmapped")]
+        clear = [f for f in fits if f.get("free")]
+        not_free |= {f["rel"] for f in fits if not f.get("free")}
         if clear:
             file, why = _pick(track, clear)
             if file and track.get("id"):
@@ -227,14 +230,14 @@ def match(wanted, tracks, files, album, artist="", various=False):
                 unsure.append((track, file or clear[0], why or "Lidarr gave no track id"))
             continue
         if fits:
-            unsure.append((track, fits[0], "Lidarr does not list the file as unmapped"))
+            unsure.append((track, fits[0], fits[0].get("owner") or NOT_FREE))
             continue
         # A file already known to be another track ("Song (live)" for "Song") is no evidence.
         maybe = [(f, why) for f, _, why in judged.get(id(track), []) if f["rel"] not in settled]
         if maybe:
             want = _seconds(track)
             unsure.append((track, *min(maybe, key=lambda m: abs((m[0].get("length") or 0) - want))))
-    return Plan(links, unsure)
+    return Plan(links, unsure, not_free)
 
 
 # ---- Disk and Lidarr ----
@@ -317,7 +320,8 @@ def untracked_files(artist, request, music_root, read=read_file):
     The folder is mounted at different places: Lidarr's artist path (/data/music/X) is
     <music_root>/X here. Paths are compared relative to it. "Not tracked" is per artist: a
     file in this folder can be linked to another artist (Big Sean's "Mercy" in Ye's folder),
-    so each file also says whether Lidarr lists it as unmapped.
+    so each file also says whether it is free: in Lidarr's unmapped list. Some free files are
+    in no list at all (see find).
     """
     lidarr_dir = (artist.get("path") or "").rstrip("/")
     if not lidarr_dir:
@@ -346,18 +350,53 @@ def untracked_files(artist, request, music_root, read=read_file):
                 rel = os.path.relpath(path, here)
                 key = unicodedata.normalize("NFC", rel)
                 if name.lower().endswith(AUDIO_EXTS) and not name.startswith(".") and key not in tracked:
-                    found.append({**read(path), "rel": rel, "unmapped": key in unmapped})
+                    found.append({**read(path), "rel": rel, "free": key in unmapped})
         return found
     except OSError as e:
         raise GuardError(f"cannot read the library: {e}") from e
 
 
+def owned_paths(request):
+    """Every path Lidarr has linked to any artist. One request per artist (778: about 40 s)."""
+    artists = _ask(request, "artist")
+    if not isinstance(artists, list) or not artists:
+        raise GuardError("Lidarr listed no artists")
+    owned = set()
+    for artist in artists:
+        files = _ask(request, f"trackfile?artistId={artist['id']}")
+        if not isinstance(files, list):
+            raise GuardError("Lidarr gave no file list for an artist")
+        owned |= {unicodedata.normalize("NFC", f["path"]) for f in files}
+    return owned
+
+
 def find(album, tracks, wanted, request, music_root, read=read_file):
-    """Look for the wanted tracks on disk. Returns a Plan; raises GuardError."""
+    """Look for the wanted tracks on disk. Returns a Plan; raises GuardError.
+
+    A clear match that Lidarr does not list as unmapped (the HOMECOMING and NITROUS originals)
+    is free only if no artist has it; that is asked afresh, and only when it matters. If the
+    question cannot be answered in full the file is held.
+    """
     artist = album["artist"]
-    return match(wanted, tracks, untracked_files(artist, request, music_root, read),
-                 album.get("title") or "", artist.get("artistName") or "",
-                 various=artist.get("foreignArtistId") == VARIOUS_ARTISTS)
+    files = untracked_files(artist, request, music_root, read)
+
+    def plan():
+        return match(wanted, tracks, files, album.get("title") or "", artist.get("artistName") or "",
+                     various=artist.get("foreignArtistId") == VARIOUS_ARTISTS)
+    first = plan()
+    if not first.not_free:
+        return first
+    try:
+        owned, problem = owned_paths(request), ""
+    except Exception as e:  # any surprise here must end in "hold"
+        owned, problem = set(), f"could not check whether another artist has it: {e}"
+    lidarr_dir = artist["path"].rstrip("/")
+    for file in files:
+        if file["rel"] in first.not_free:
+            taken = unicodedata.normalize("NFC", f"{lidarr_dir}/{file['rel']}") in owned
+            file["free"] = not problem and not taken
+            file["owner"] = problem or ("linked to another artist in Lidarr" if taken else "")
+    return plan()
 
 
 def link(album, plan, request, stopped=lambda: False, sleep=time.sleep, wait=900):

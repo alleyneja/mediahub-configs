@@ -154,9 +154,9 @@ Just before an album's missing tracks are downloaded (`_apply_disk_guard` in
 `process_album_download`, so scheduler, hand-queued and client-grab albums alike), the artist's
 folder is searched for audio files Lidarr does not track:
 - **Clear match** (same title and version markers, within 3 s, in this album's folder and tags,
-  listed by Lidarr as unmapped, one best copy: lossless, then bitrate): linked in Lidarr with ManualImport, checked afterwards, not downloaded.
-- **Unsure** (right title, but length/version differs, two equal copies, no known length, another album's folder or tags, not in Lidarr's
-  unmapped list): not
+  linked to no artist, one best copy: lossless, then bitrate): linked in Lidarr with ManualImport, checked afterwards, not downloaded.
+- **Unsure** (right title, but length/version differs, two equal copies, no known length, another album's folder or tags, or possibly
+  linked to another artist): not
   downloaded, and named once in #media-alerts ("Maybe already on disk"; remembered in
   `/config/disk_guard_reported.json`). Queueing by hand does not override this: link the file in
   Lidarr, or move it out of the artist's folder.
@@ -164,13 +164,15 @@ folder is searched for audio files Lidarr does not track:
   this run; logged as an album error, retried after the normal cooldown.
 
 Details: a qualifier that only repeats the album's name ("- Homecoming Live") is not a version
-difference. On a Various Artists
-album, and for "Intro"/"Interlude"/"Skit" titles, only files of that same album count. Two tracks with the same title and length need the
-file's track-number tag. "Unmapped" matters
-because files are listed per artist: one linked to another artist (Big Sean's "Mercy" in Ye's
-folder) otherwise looks free. The cost: files Lidarr has in no list at all are held, not linked;
-on Dec 31 that was all 56 HOMECOMING and NITROUS originals. Lidarr's quality field is worked out from the file, because asking
-Lidarr (GET manualimport) took 42 s for 80 files and the app gives up at 30 s.
+difference. On a Various Artists album, and for "Intro"/"Interlude"/"Skit" titles, only files of
+that same album count. Two tracks with the same title and length need the file's track-number tag.
+Files are listed per artist, so one linked to another artist (Big Sean's "Mercy" in Ye's folder)
+looks untracked. A clear match is linked only if it is in `trackfile?unmapped=true`, or if a fresh
+look at every artist's files (778 requests, about 40 s, made only when needed) shows nobody has it;
+if any of those requests fails it is held. The second test is needed: on Dec 31 none of the 56
+HOMECOMING and NITROUS originals were in the unmapped list. Lidarr's quality field is worked out
+from the file, because asking Lidarr (GET manualimport) took 42 s for 80 files and the app gives up
+at 30 s.
 
 Not covered: pasting a YouTube URL for one track, and playlist imports (both explicit choices).
 
