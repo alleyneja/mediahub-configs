@@ -1302,10 +1302,23 @@ def with_recording(**changes):
     return release
 
 
-class VerifyTest(Net):
+class VerifyNet(Net):
+    def setUp(self):
+        super().setUp()
+        # "verify" removes published pages: never let a test see the real ones.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "mb"
+        env = mock.patch.dict("os.environ",
+                              {"MB_PUBLISH_DIR": str(self.folder)})
+        env.start()
+        self.addCleanup(env.stop)
+
     def reply(self, url):
         return self.mb
 
+
+class VerifyTest(VerifyNet):
     def verify(self, mb, data=None):
         self.mb = mb
         self.output.seek(0)
@@ -1498,6 +1511,100 @@ class VerifyTest(Net):
                 mb_seed.main(["verify", str(path), "../artist"])
             self.assertEqual(self.requests, [])
             self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+class VerifyRemovesPageTest(VerifyNet):
+    def publish(self, data):
+        return mb_seed.publish(data["title"], mb_seed.render_page(
+            mb_seed.seed_fields(data), data["title"]))
+
+    def run_verify(self, data=None, mb=None):
+        self.mb = mb_release_of() if mb is None else mb
+        src = self.folder.parent / "album.json"
+        src.write_text(json.dumps(data or album()), encoding="utf-8")
+        self.output.seek(0)
+        self.output.truncate()
+        try:
+            mb_seed.main(["verify", str(src), RELEASE])
+        except SystemExit as stop:
+            return stop.code
+        return 0
+
+    def names(self):
+        return sorted(path.name for path in self.folder.iterdir())
+
+    def index(self):
+        return (self.folder / "index.html").read_text(encoding="utf-8")
+
+    def test_ok_removes_only_this_page_and_rebuilds_the_index(self):
+        self.publish(album())
+        self.publish(album(title="Parang Lime 2"))
+        self.assertEqual(self.run_verify(), 0)
+        self.assertEqual(self.names(), ["index.html", "parang-lime-2.html"])
+        self.assertEqual([a["href"] for a, _ in links(self.index())],
+                         ["parang-lime-2.html"])
+        self.assertEqual(self.output.getvalue().count("removed"), 1)
+
+    def test_differs_and_unknown_keep_the_page(self):
+        self.publish(album())
+        before = self.index()
+        for answer in (mb_release_of(date="2011"), http_error(503)):
+            self.assertEqual(self.run_verify(mb=answer), 1)
+            self.assertEqual(self.names(), ["index.html", "parang-lime.html"])
+            self.assertEqual(self.index(), before)
+            self.assertNotIn("page", self.output.getvalue())
+
+    def test_nothing_published_says_and_creates_nothing(self):
+        self.assertEqual(self.run_verify(), 0)
+        self.assertEqual(self.output.getvalue(), "verify: ok\n")
+        self.assertFalse(self.folder.exists())
+        self.publish(album(title="Other"))
+        before = self.index()
+        self.assertEqual(self.run_verify(), 0)
+        self.assertEqual(self.output.getvalue(), "verify: ok\n")
+        self.assertEqual(self.names(), ["index.html", "other.html"])
+        self.assertEqual(self.index(), before)
+
+    def test_another_album_with_the_same_file_name_is_kept(self):
+        longer = album()
+        longer["tracks"] = longer["tracks"] * 2
+        for other in (album(title="Parang, Lime!"),
+                      album(artist_credits=[{"name": "Sotero"}]), longer):
+            with self.subTest(other=other):
+                path = self.publish(other)
+                self.assertEqual(path.name, "parang-lime.html")
+                before = path.read_bytes()
+                self.assertEqual(self.run_verify(), 0)
+                self.assertEqual(path.read_bytes(), before)
+                self.assertIn("kept", self.output.getvalue())
+
+    def test_a_title_named_index_never_removes_the_index(self):
+        self.publish(album(title="Index"))
+        self.assertEqual(self.run_verify(
+            album(title="Index"), mb_release_of(title="Index")), 0)
+        self.assertEqual(self.names(), ["index.html"])
+
+    def test_page_corrected_after_publishing_is_still_removed(self):
+        older = album(year="2009")
+        older["tracks"][0]["title"] = "Ansiedad"
+        self.publish(older)
+        self.assertEqual(self.run_verify(), 0)
+        self.assertEqual(self.names(), ["index.html"])
+
+    def test_failure_to_remove_only_warns(self):
+        self.publish(album())
+        with mock.patch.object(Path, "unlink", side_effect=OSError("denied")):
+            self.assertEqual(self.run_verify(), 0)
+        self.assertIn("warning", self.output.getvalue())
+        self.assertNotIn("removed", self.output.getvalue())
+        self.assertIn("parang-lime.html", self.names())
+
+    def test_failure_to_rebuild_the_index_only_warns(self):
+        self.publish(album())
+        with mock.patch("os.replace", side_effect=OSError("full")):
+            self.assertEqual(self.run_verify(), 0)
+        self.assertIn("removed", self.output.getvalue())
+        self.assertIn("warning", self.output.getvalue())
+        self.assertEqual(self.names(), ["index.html"])
 
 
 if __name__ == "__main__":

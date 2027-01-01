@@ -7,6 +7,7 @@
   mb_seed.py page album.json -o page.html a person opens this, checks and submits
   mb_seed.py page album.json --publish    the same, served at https://mb.lan/
   mb_seed.py verify album.json MBID       does the entered release match the file?
+                                          if so, remove its published page
   mb_seed.py status RELEASE_MBID          does MusicBrainz / Lidarr have it yet?
 
 "check" exits non-zero unless it is clear. "page" refuses unless "check" was
@@ -533,16 +534,66 @@ def render_index(folder):
 """
 
 
+def publish_folder():
+    return Path(os.environ.get("MB_PUBLISH_DIR") or PUBLISH_DIR)
+
+
+def page_path(folder, title):
+    return folder / f"{slug(title)}.html"
+
+
+def write_index(folder):
+    write_public(folder / "index.html", render_index(folder))
+
+
 def publish(title, text):
     """Write the page and a new index to the served folder. Returns the path."""
-    folder = Path(os.environ.get("MB_PUBLISH_DIR") or PUBLISH_DIR)
+    folder = publish_folder()
     folder.mkdir(parents=True, exist_ok=True)
     if folder.stat().st_mode & 0o755 != 0o755:
         folder.chmod(0o755)
-    path = folder / f"{slug(title)}.html"
+    path = page_path(folder, title)
     write_public(path, text)
-    write_public(folder / "index.html", render_index(folder))
+    write_index(folder)
     return path
+
+
+def release_identity(fields):
+    """What tells one album's form from another's with the same file name.
+
+    Title, release artists and track count: corrections made after publishing,
+    such as to a date or a track title, do not change these.
+    """
+    return ([value for name, value in fields if name == "name"],
+            [value for name, value in fields
+             if re.fullmatch(r"artist_credit\.names\.\d+\.name", name)],
+            sum(bool(re.fullmatch(r"mediums\.0\.track\.\d+\.name", name))
+                for name, _ in fields))
+
+
+def unpublish(album):
+    """Remove the album's published page, so it cannot be submitted again.
+
+    Problems are only printed: the entry on MusicBrainz is already verified.
+    """
+    folder = publish_folder()
+    path = page_path(folder, album["title"])
+    try:
+        if not path.is_file():
+            return
+        inputs = re.findall(
+            r'<input type="hidden" name="([^"]*)" value="([^"]*)">',
+            path.read_text(encoding="utf-8"))
+        theirs = [(html.unescape(n), html.unescape(v)) for n, v in inputs]
+        if release_identity(theirs) != release_identity(seed_fields(album)):
+            print(f"kept {path}: its title, artists or track count differ "
+                  "from this album")
+            return
+        path.unlink()
+        print(f"removed the published page {path}")
+        write_index(folder)
+    except (OSError, ValueError) as error:
+        print(f"warning: could not tidy the published pages: {error}")
 
 
 _last_request = time.monotonic()
@@ -1194,6 +1245,7 @@ def main(argv=None):
             print(f"verify: {result}")
             if result != "ok":
                 sys.exit(1)
+            unpublish(album)
             return
         if args.command == "check":
             started = utc_now().isoformat()

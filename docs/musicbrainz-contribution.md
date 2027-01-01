@@ -97,6 +97,8 @@ data). The import route for the audio itself is in
    join phrases and artist ids. The same title, length and credits are compared on each
    track's **recording**, which has its own. Check by eye the label, format, status, types,
    and the country if `album.json` has none.
+   On `ok` the album's page is also removed from `https://mb.lan/`, so it cannot be submitted
+   a second time; a `kept` or `warning` line means check that page and remove it by hand.
    - `ok` (exit 0): everything compared matches.
    - `differs`: open each line on MusicBrainz. Either the entry is wrong and the owner fixes
      it (recordings are edited separately from tracks, and an edit may wait for a vote:

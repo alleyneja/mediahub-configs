@@ -88,7 +88,8 @@
       "length_ms": 200677,
       "artist_credits": [
         {
-          "name": "Los Caballeros"
+          "name": "Los Caballeros",
+          "mbid": "2fb53c2e-226b-404e-9ef3-4fd1c8435c55"
         }
       ]
     },
@@ -98,7 +99,8 @@
       "length_ms": 196962,
       "artist_credits": [
         {
-          "name": "Moonlight Serenaders"
+          "name": "Moonlight Serenaders",
+          "mbid": "c3e56d33-a306-463f-8d8c-855378f8d0fc"
         }
       ]
     },
@@ -139,7 +141,8 @@
       "length_ms": 139423,
       "artist_credits": [
         {
-          "name": "Moonlight Serenaders"
+          "name": "Moonlight Serenaders",
+          "mbid": "c3e56d33-a306-463f-8d8c-855378f8d0fc"
         }
       ]
     },
@@ -149,7 +152,8 @@
       "length_ms": 277581,
       "artist_credits": [
         {
-          "name": "Los Caballeros"
+          "name": "Los Caballeros",
+          "mbid": "2fb53c2e-226b-404e-9ef3-4fd1c8435c55"
         }
       ]
     },
@@ -159,7 +163,8 @@
       "length_ms": 255174,
       "artist_credits": [
         {
-          "name": "Moonlight Serenaders"
+          "name": "Moonlight Serenaders",
+          "mbid": "c3e56d33-a306-463f-8d8c-855378f8d0fc"
         }
       ]
     },
@@ -231,18 +236,6 @@
       "area": "Trinidad and Tobago",
       "type": "group"
     },
-    "Los Caballeros": {
-      "sort_name": "Caballeros, Los",
-      "disambiguation": "Trinidad parang",
-      "area": "Trinidad and Tobago",
-      "type": "group"
-    },
-    "Moonlight Serenaders": {
-      "sort_name": "Moonlight Serenaders",
-      "disambiguation": "Trinidad parang",
-      "area": "Trinidad and Tobago",
-      "type": "group"
-    },
     "Rancho Quemado": {
       "credit_as": "Rancho Quemado Trinidad Tesoro"
     },
@@ -251,5 +244,10 @@
       "disambiguation": "Trinidad parang",
       "area": "Trinidad and Tobago"
     }
+  },
+  "check": {
+    "result": "unknown",
+    "time": "2027-01-01T19:49:44.320957+00:00",
+    "hash": "aecd54d924dbef2c25cacd8f3692fa395e5aa7e2e87eee0dc0bcde29d8116c99"
   }
 }

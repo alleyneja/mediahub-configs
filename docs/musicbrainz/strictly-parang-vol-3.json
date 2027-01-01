@@ -66,7 +66,8 @@
       "length_ms": 218784,
       "artist_credits": [
         {
-          "name": "Santa Rosa"
+          "name": "Santa Rosa",
+          "mbid": "8dd4baef-7bf8-4aac-a142-3c9e5d7c8d81"
         }
       ]
     },
@@ -107,7 +108,8 @@
       "length_ms": 178704,
       "artist_credits": [
         {
-          "name": "Moonlight Serenaders"
+          "name": "Moonlight Serenaders",
+          "mbid": "c3e56d33-a306-463f-8d8c-855378f8d0fc"
         }
       ]
     },
@@ -137,7 +139,8 @@
       "length_ms": 254784,
       "artist_credits": [
         {
-          "name": "Los Caballeros"
+          "name": "Los Caballeros",
+          "mbid": "2fb53c2e-226b-404e-9ef3-4fd1c8435c55"
         }
       ]
     },
@@ -200,20 +203,8 @@
       "disambiguation": "Trinidad parang",
       "area": "Trinidad and Tobago"
     },
-    "Santa Rosa": {
-      "sort_name": "Santa Rosa",
-      "disambiguation": "Trinidad parang",
-      "area": "Trinidad and Tobago",
-      "type": "group"
-    },
     "Rancho Quemado Trinidad Tesoro": {
       "sort_name": "Rancho Quemado Trinidad Tesoro",
-      "disambiguation": "Trinidad parang",
-      "area": "Trinidad and Tobago",
-      "type": "group"
-    },
-    "Moonlight Serenaders": {
-      "sort_name": "Moonlight Serenaders",
       "disambiguation": "Trinidad parang",
       "area": "Trinidad and Tobago",
       "type": "group"
@@ -224,17 +215,16 @@
       "area": "Trinidad and Tobago",
       "type": "group"
     },
-    "Los Caballeros": {
-      "sort_name": "Caballeros, Los",
-      "disambiguation": "Trinidad parang",
-      "area": "Trinidad and Tobago",
-      "type": "group"
-    },
     "Universal Parang Group": {
       "sort_name": "Universal Parang Group",
       "disambiguation": "Trinidad parang",
       "area": "Trinidad and Tobago",
       "type": "group"
     }
+  },
+  "check": {
+    "result": "clear",
+    "time": "2027-01-01T19:39:50.057020+00:00",
+    "hash": "db49a6f270eb4d980b0e45071f5a9685b3ef868879421f14d8d4cfa0ef18a226"
   }
 }
