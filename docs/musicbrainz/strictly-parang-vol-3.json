@@ -1,0 +1,222 @@
+{
+  "title": "Strictly Parang: The Best of Trinidad Parang, Vol III",
+  "types": [
+    "album",
+    "compilation"
+  ],
+  "artist_credits": [
+    {
+      "name": "Various Artists",
+      "mbid": "89ad4ac3-39f7-470e-963a-56509c546377"
+    }
+  ],
+  "sources": [
+    "https://music.apple.com/us/album/332403928",
+    "https://www.deezer.com/album/6287536",
+    "https://api.deezer.com/album/6287536",
+    "https://musicbrainz.org/release/d25dc407-4f3a-49a9-bcdb-4be88e1653b2"
+  ],
+  "needs_review": [],
+  "tracks": [
+    {
+      "number": "1",
+      "title": "Bolero",
+      "length_ms": 268848,
+      "artist_credits": [
+        {
+          "name": "Los Alcaran",
+          "mbid": "71e10472-fe90-4f01-a289-1898b4a0a356"
+        }
+      ]
+    },
+    {
+      "number": "2",
+      "title": "Warap",
+      "length_ms": 160896,
+      "artist_credits": [
+        {
+          "name": "Andrew Delpino"
+        }
+      ]
+    },
+    {
+      "number": "3",
+      "title": "La Paranda Fina",
+      "length_ms": 230208,
+      "artist_credits": [
+        {
+          "name": "Los Muchachos de Agua"
+        }
+      ]
+    },
+    {
+      "number": "4",
+      "title": "Es Navidad",
+      "length_ms": 133224,
+      "artist_credits": [
+        {
+          "name": "Universal of Sister's Road"
+        }
+      ]
+    },
+    {
+      "number": "5",
+      "title": "Clara",
+      "length_ms": 218784,
+      "artist_credits": [
+        {
+          "name": "Santa Rosa"
+        }
+      ]
+    },
+    {
+      "number": "6",
+      "title": "Seis",
+      "length_ms": 173136,
+      "artist_credits": [
+        {
+          "name": "Rancho Quemado Trinidad Tesoro"
+        }
+      ]
+    },
+    {
+      "number": "7",
+      "title": "Merenge",
+      "length_ms": 199445,
+      "artist_credits": [
+        {
+          "name": "Sylvestre Mata",
+          "mbid": "24517d60-58b1-4e3b-a01b-d2f24d4bd6d0"
+        }
+      ]
+    },
+    {
+      "number": "8",
+      "title": "Estribillo",
+      "length_ms": 157074,
+      "artist_credits": [
+        {
+          "name": "Rancho Quemado Trinidad Tesoro"
+        }
+      ]
+    },
+    {
+      "number": "9",
+      "title": "Sangre Grande",
+      "length_ms": 178704,
+      "artist_credits": [
+        {
+          "name": "Moonlight Serenaders"
+        }
+      ]
+    },
+    {
+      "number": "10",
+      "title": "El Warapo",
+      "length_ms": 189074,
+      "artist_credits": [
+        {
+          "name": "Rancho Quemado Trinidad Tesoro"
+        }
+      ]
+    },
+    {
+      "number": "11",
+      "title": "Levanta (Wake Up)",
+      "length_ms": 178248,
+      "artist_credits": [
+        {
+          "name": "Rancho Guajiresa Parang Group"
+        }
+      ]
+    },
+    {
+      "number": "12",
+      "title": "Castian de los Caballeros",
+      "length_ms": 254784,
+      "artist_credits": [
+        {
+          "name": "Los Caballeros"
+        }
+      ]
+    },
+    {
+      "number": "13",
+      "title": "Aguinaldo Nacimiento",
+      "length_ms": 262635,
+      "artist_credits": [
+        {
+          "name": "Universal Parang Group"
+        }
+      ]
+    },
+    {
+      "number": "14",
+      "title": "Las Quevas de Alana",
+      "length_ms": 287687,
+      "artist_credits": [
+        {
+          "name": "Los Alcaran",
+          "mbid": "71e10472-fe90-4f01-a289-1898b4a0a356"
+        }
+      ]
+    },
+    {
+      "number": "15",
+      "title": "Lilita",
+      "length_ms": 243592,
+      "artist_credits": [
+        {
+          "name": "Lopinot Serenaders",
+          "mbid": "f32e26fd-7bbd-4f35-85e9-041fed88053a"
+        }
+      ]
+    }
+  ],
+  "status": "official",
+  "year": "2009",
+  "month": 10,
+  "day": 1,
+  "label": "Caribbean Music Group",
+  "label_mbid": "c87f8f34-3750-484a-9ac6-c5d548c11808",
+  "barcode": "602707858528",
+  "format": "Digital Media",
+  "new_artists": {
+    "Andrew Delpino": {
+      "sort_name": "Andrew Delpino",
+      "disambiguation": "Trinidad parang"
+    },
+    "Los Muchachos de Agua": {
+      "sort_name": "Muchachos de Agua, Los",
+      "disambiguation": "Trinidad parang"
+    },
+    "Universal of Sister's Road": {
+      "sort_name": "Universal of Sister's Road",
+      "disambiguation": "Trinidad parang"
+    },
+    "Santa Rosa": {
+      "sort_name": "Santa Rosa",
+      "disambiguation": "Trinidad parang"
+    },
+    "Rancho Quemado Trinidad Tesoro": {
+      "sort_name": "Rancho Quemado Trinidad Tesoro",
+      "disambiguation": "Trinidad parang"
+    },
+    "Moonlight Serenaders": {
+      "sort_name": "Moonlight Serenaders",
+      "disambiguation": "Trinidad parang"
+    },
+    "Rancho Guajiresa Parang Group": {
+      "sort_name": "Rancho Guajiresa Parang Group",
+      "disambiguation": "Trinidad parang"
+    },
+    "Los Caballeros": {
+      "sort_name": "Caballeros, Los",
+      "disambiguation": "Trinidad parang"
+    },
+    "Universal Parang Group": {
+      "sort_name": "Universal Parang Group",
+      "disambiguation": "Trinidad parang"
+    }
+  }
+}

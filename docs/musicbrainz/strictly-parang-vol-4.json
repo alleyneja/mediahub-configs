@@ -1,0 +1,243 @@
+{
+  "title": "Strictly Parang: The Best of Trinidad Parang, Vol IV",
+  "types": [
+    "album",
+    "compilation"
+  ],
+  "artist_credits": [
+    {
+      "name": "Various Artists",
+      "mbid": "89ad4ac3-39f7-470e-963a-56509c546377"
+    }
+  ],
+  "year": "2009",
+  "sources": [
+    "https://music.apple.com/us/album/343529293",
+    "https://www.deezer.com/album/1108077",
+    "https://api.deezer.com/album/1108077",
+    "https://musicbrainz.org/release/d25dc407-4f3a-49a9-bcdb-4be88e1653b2"
+  ],
+  "needs_review": [],
+  "tracks": [
+    {
+      "number": "1",
+      "title": "Anisiedad",
+      "length_ms": 297550,
+      "artist_credits": [
+        {
+          "name": "La Divina Pastora",
+          "mbid": "b8eb20db-8c00-4814-af83-43f066cb3bc4"
+        }
+      ]
+    },
+    {
+      "number": "2",
+      "title": "Vamos Todos",
+      "length_ms": 176691,
+      "artist_credits": [
+        {
+          "name": "San Jose Serenaders",
+          "mbid": "d748a742-d1cf-4505-bfb2-bef991439400"
+        }
+      ]
+    },
+    {
+      "number": "3",
+      "title": "La Colga",
+      "length_ms": 165522,
+      "artist_credits": [
+        {
+          "name": "Santa Theresa"
+        }
+      ]
+    },
+    {
+      "number": "4",
+      "title": "Rio Manzanare",
+      "length_ms": 203579,
+      "artist_credits": [
+        {
+          "name": "Santa Familia"
+        }
+      ]
+    },
+    {
+      "number": "5",
+      "title": "Castian",
+      "length_ms": 152937,
+      "artist_credits": [
+        {
+          "name": "Arima Parang Group"
+        }
+      ]
+    },
+    {
+      "number": "6",
+      "title": "La Maldita Mola",
+      "length_ms": 198401,
+      "artist_credits": [
+        {
+          "name": "Old Oak Serenaders"
+        }
+      ]
+    },
+    {
+      "number": "7",
+      "title": "El Managuero",
+      "length_ms": 200677,
+      "artist_credits": [
+        {
+          "name": "Los Caballeros"
+        }
+      ]
+    },
+    {
+      "number": "8",
+      "title": "La Gaeina",
+      "length_ms": 196962,
+      "artist_credits": [
+        {
+          "name": "Moonlight Serenaders"
+        }
+      ]
+    },
+    {
+      "number": "9",
+      "title": "Brisas de Tulia",
+      "length_ms": 169632,
+      "artist_credits": [
+        {
+          "name": "San Jose Serenaders",
+          "mbid": "d748a742-d1cf-4505-bfb2-bef991439400"
+        }
+      ]
+    },
+    {
+      "number": "10",
+      "title": "Manzanare",
+      "length_ms": 202767,
+      "artist_credits": [
+        {
+          "name": "Rancho Quemado"
+        }
+      ]
+    },
+    {
+      "number": "11",
+      "title": "La Anunciation",
+      "length_ms": 196753,
+      "artist_credits": [
+        {
+          "name": "Rio Claro"
+        }
+      ]
+    },
+    {
+      "number": "12",
+      "title": "Castilliane",
+      "length_ms": 139423,
+      "artist_credits": [
+        {
+          "name": "Moonlight Serenaders"
+        }
+      ]
+    },
+    {
+      "number": "13",
+      "title": "Porgue Aguinalda",
+      "length_ms": 277581,
+      "artist_credits": [
+        {
+          "name": "Los Caballeros"
+        }
+      ]
+    },
+    {
+      "number": "14",
+      "title": "La Che Che Reia",
+      "length_ms": 255174,
+      "artist_credits": [
+        {
+          "name": "Moonlight Serenaders"
+        }
+      ]
+    },
+    {
+      "number": "15",
+      "title": "Aguilnaldo de Mon Plensent",
+      "length_ms": 304006,
+      "artist_credits": [
+        {
+          "name": "Arima Parang Group"
+        }
+      ]
+    },
+    {
+      "number": "16",
+      "title": "Instrumental Traditional",
+      "length_ms": 334075,
+      "artist_credits": [
+        {
+          "name": "La Divina Pastora",
+          "mbid": "b8eb20db-8c00-4814-af83-43f066cb3bc4"
+        }
+      ]
+    },
+    {
+      "number": "17",
+      "title": "Chinee Parang",
+      "length_ms": 280971,
+      "artist_credits": [
+        {
+          "name": "Paramininos",
+          "mbid": "f6b59e60-213b-453a-aeca-f58d22f51685",
+          "join": " feat. "
+        },
+        {
+          "name": "Damien Joseph",
+          "mbid": "0dd2221b-cd39-40c0-95f0-12edc02ffe83"
+        }
+      ]
+    }
+  ],
+  "status": "official",
+  "month": 12,
+  "day": 15,
+  "label": "Caribbean Music Group",
+  "label_mbid": "c87f8f34-3750-484a-9ac6-c5d548c11808",
+  "barcode": "8802946000258",
+  "format": "Digital Media",
+  "new_artists": {
+    "Santa Theresa": {
+      "sort_name": "Santa Theresa",
+      "disambiguation": "Trinidad parang"
+    },
+    "Santa Familia": {
+      "sort_name": "Santa Familia",
+      "disambiguation": "Trinidad parang"
+    },
+    "Arima Parang Group": {
+      "sort_name": "Arima Parang Group",
+      "disambiguation": "Trinidad parang"
+    },
+    "Old Oak Serenaders": {
+      "sort_name": "Old Oak Serenaders",
+      "disambiguation": "Trinidad parang"
+    },
+    "Los Caballeros": {
+      "sort_name": "Caballeros, Los",
+      "disambiguation": "Trinidad parang"
+    },
+    "Moonlight Serenaders": {
+      "sort_name": "Moonlight Serenaders",
+      "disambiguation": "Trinidad parang"
+    },
+    "Rancho Quemado": {
+      "credit_as": "Rancho Quemado Trinidad Tesoro"
+    },
+    "Rio Claro": {
+      "sort_name": "Rio Claro",
+      "disambiguation": "Trinidad parang"
+    }
+  }
+}
