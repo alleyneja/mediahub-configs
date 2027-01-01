@@ -121,7 +121,8 @@
       "length_ms": 202767,
       "artist_credits": [
         {
-          "name": "Rancho Quemado"
+          "name": "Rancho Quemado",
+          "mbid": "d978e6bf-6ed5-4984-8096-c51e6665241c"
         }
       ]
     },
@@ -236,9 +237,6 @@
       "area": "Trinidad and Tobago",
       "type": "group"
     },
-    "Rancho Quemado": {
-      "credit_as": "Rancho Quemado Trinidad Tesoro"
-    },
     "Rio Claro": {
       "sort_name": "Rio Claro",
       "disambiguation": "Trinidad parang",
@@ -246,8 +244,8 @@
     }
   },
   "check": {
-    "result": "unknown",
-    "time": "2027-01-01T19:49:44.320957+00:00",
-    "hash": "aecd54d924dbef2c25cacd8f3692fa395e5aa7e2e87eee0dc0bcde29d8116c99"
+    "result": "clear",
+    "time": "2027-01-01T20:14:58.646903+00:00",
+    "hash": "c7ec5cce58d2fdc9fedf70d5f56d53e3387a5265b7037856bb81af445fbd7503"
   }
 }
