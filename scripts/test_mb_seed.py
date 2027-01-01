@@ -673,6 +673,48 @@ class CheckTest(Net):
                                               "Parang Limeade")
         self.assertEqual(mb_seed.check(album()), "clear")
 
+    def test_different_volume_numbers_are_different_releases(self):
+        series = "Strictly Parang: The Best of Trinidad Parang, "
+        for ours, theirs in (
+                ("Vol 2", "Vol 1"),
+                ("Vol. 2", "Volume 1"),
+                ("Vol.2", "VOL.1"),
+                ("Vol III", "Vol. 4"),
+                ("Volume IX", "Vol XI")):
+            with self.subTest(ours=ours, theirs=theirs):
+                self.answers["release-group"] = found("release-group",
+                                                      series + theirs)
+                self.assertEqual(mb_seed.check(album(title=series + ours)),
+                                 "clear")
+
+    def test_same_or_unreadable_volume_numbers_still_match(self):
+        for ours, theirs in (
+                ("Vol 2", "Vol. 2"),
+                ("Vol III", "Vol. 3"),
+                ("Vol III", "Volume 3"),
+                ("Vol 02", "Vol 2"),
+                ("Vol 2", ""),
+                ("", "Vol 2"),
+                ("Vol 2", "Vol Two"),
+                ("Vol 2", "Vol 1 & 2"),
+                ("Vol 2", "Vol. 1-3"),
+                ("Vol 2", "Vol 1.5"),
+                ("Vol 2", "Vol IIII"),
+                ("Vol 2", "Volvic"),
+                ("Vol 2", "Volume Mix")):
+            with self.subTest(ours=ours, theirs=theirs):
+                self.answers["release-group"] = found("release-group",
+                                                      f"Parang: {theirs}")
+                self.assertEqual(
+                    mb_seed.check(album(title=f"Parang: {ours}")),
+                    "possible-duplicate")
+
+    def test_barcode_match_ignores_volume_numbers(self):
+        self.answers["release"] = found("release", "Parang, Vol 1")
+        self.assertEqual(mb_seed.check(album(title="Parang, Vol 2",
+                                             barcode="012345678905")),
+                         "possible-duplicate")
+
     def test_searches_the_main_title_and_escapes_quotes(self):
         mb_seed.check(album(title='A "B": Subtitle'))
         self.assertEqual(self.searched("release"), ['release:"A \\"B\\""'])

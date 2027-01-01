@@ -34,6 +34,8 @@ data). The import route for the audio itself is in
 
 3. **Check** for duplicates: `scripts/mb_seed.py check docs/musicbrainz/<album>.json`.
    MusicBrainz is often busy; rerun after a minute or two.
+   - A title match is ignored when both titles state a volume number and the numbers differ
+     ("Vol 2" is not "Vol. 1"); barcode and artist matches still stop the check.
    - A match on an **artist** name also stops it. If it is the same act, add the `mbid` and
      check again.
    - If it is a different act with the same name, a person opens the artist's page and

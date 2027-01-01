@@ -58,6 +58,12 @@ ARTIST_TYPE_IDS = {"person": "1", "group": "2"}
 NEW_ARTIST_KEYS = {"sort_name", "disambiguation", "type", "credit_as"}
 VARIOUS = "Various Artists"
 VARIOUS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377"
+# "Vol 2", "Vol.2", "Volume III". Not "Vol 1-3", "Vol 1 & 2" or "Vol 1.5".
+VOLUME = re.compile(
+    r"\bvol(?:ume)?(?:\.\s*|\s+|(?=\d))(\d+|[ivxl]+)(?![\w'\u2019])"
+    r"(?!\s*(?:[-\u2013\u2014&+/,.]|and\b|to\b)\s*(?:\d|[ivxl]+\b))",
+    re.IGNORECASE)
+ROMAN = re.compile(r"(?:xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
 AUDIO_SUFFIXES = {".aac", ".aiff", ".alac", ".flac", ".m4a", ".mp3", ".ogg",
                   ".opus", ".wav", ".wma"}
 # Every top-level key of album.json: a mistyped one must not be silently dropped.
@@ -595,7 +601,27 @@ def main_title(title):
     return re.split(r":| [-\u2013\u2014] | [(\[]", title)[0].strip() or title
 
 
+def volume_number(title):
+    """The volume the title states, or None if none can be read for sure."""
+    numbers = set()
+    for found in VOLUME.finditer(title):
+        text = found[1].lower()
+        if text.isdecimal():
+            numbers.add(int(text))
+        elif ROMAN.fullmatch(text):
+            values = [{"i": 1, "v": 5, "x": 10, "l": 50}[c] for c in text]
+            numbers.add(sum(-v if v < after else v for v, after
+                            in zip(values, values[1:] + [0])))
+        else:
+            return None
+    return numbers.pop() if len(numbers) == 1 else None
+
+
 def same_title(ours, theirs):
+    volumes = volume_number(ours), volume_number(theirs)
+    if None not in volumes and volumes[0] != volumes[1]:
+        return False  # two releases in one series
+
     def forms(title):
         return {normalise(title), normalise(main_title(title))}
     return bool(forms(ours) & forms(theirs))
