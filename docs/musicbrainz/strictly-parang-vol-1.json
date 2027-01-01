@@ -1,5 +1,5 @@
 {
-  "title": "Strictly Parang - The Best of Trinidad Parang, Vol 1",
+  "title": "Strictly Parang: The Best of Trinidad Parang, Vol 1",
   "types": [
     "album",
     "compilation"
@@ -178,7 +178,8 @@
       "length_ms": 328464,
       "artist_credits": [
         {
-          "name": "Big B"
+          "name": "Big B",
+          "mbid": "4715f41b-8c93-460e-b62d-6107c81658aa"
         }
       ]
     }
@@ -191,15 +192,9 @@
   "label_mbid": "c87f8f34-3750-484a-9ac6-c5d548c11808",
   "barcode": "602707857323",
   "format": "Digital Media",
-  "new_artists": {
-    "Big B": {
-      "sort_name": "Big B",
-      "disambiguation": "Trinidad parang"
-    }
-  },
   "check": {
-    "result": "unknown",
-    "time": "2027-01-01T04:37:41.729287+00:00",
-    "hash": "e49fb25b09460d46ddb940a0f3fb21a0ce95f505a9fd55fad44de91516f11325"
+    "result": "clear",
+    "time": "2027-01-01T04:41:07.675629+00:00",
+    "hash": "b989c42384f6052da93422e614b941cdea2a2ddb7e59bc3e2ba6ee4d0fdea5d2"
   }
 }
