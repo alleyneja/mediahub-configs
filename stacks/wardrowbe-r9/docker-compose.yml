@@ -12,8 +12,11 @@
 #    for no password, so never set DEBUG=true with OIDC removed.
 #  - AI is r9's Ollama (stacks/ollama-r9), reached on r9's Tailscale address. The thinking-off shim is not needed:
 #    Wardrowbe sends reasoning_effort=none itself.
-#  - Releases are pinned in the "<version>-backend" tag form so WUD can compare versions. Backend, worker,
-#    image-worker and frontend MUST be on the same version: click all four in WUD.
+#  - Since 2027-01-01 the app runs OUR build (fork alleyneja/wardrowbe, branch feat/wardrobe-gaps: upstream
+#    1.17.0 plus the "Wardrobe gaps" card), so WUD does not watch the four app containers. To take a release:
+#    merge the upstream tag into that branch in ~/wardrowbe-fork, copy it to r9:~/wardrowbe-build, build
+#    wardrowbe-backend:gaps-<version> and wardrowbe-frontend:gaps-<version>, change the tags here, back up the
+#    database, up -d. If upstream accepts the card, go back to ghcr.io/anyesh/wardrowbe and restore the WUD labels.
 #
 # Data: /srv/docker/wardrowbe (photos in uploads/, Postgres in postgres/). Backed up by scripts/rebuild-collect.py.
 # Secrets: git-ignored .env next to this file (.env.example lists the names).
@@ -34,11 +37,11 @@ x-backend-env: &backend-env
   AI_REASONING_EFFORT: none
 
 x-backend: &backend
-  image: ghcr.io/anyesh/wardrowbe:1.16.0-backend
+  image: wardrowbe-backend:gaps-1.17.0
+  pull_policy: never
   restart: unless-stopped
   labels:
-    - wud.tag.include=^\d+\.\d+\.\d+-backend$$
-    - wud.trigger.include=dockercompose.wardrowbe
+    - wud.watch=false
   volumes:
     - /srv/docker/wardrowbe/uploads:/data/wardrobe
     - /srv/docker/wardrowbe/rembg:/opt/rembg/models
@@ -119,12 +122,12 @@ services:
         condition: service_healthy
 
   frontend:
-    image: ghcr.io/anyesh/wardrowbe:1.16.0-frontend
+    image: wardrowbe-frontend:gaps-1.17.0
+    pull_policy: never
     container_name: wardrowbe-frontend
     restart: unless-stopped
     labels:
-      - wud.tag.include=^\d+\.\d+\.\d+-frontend$$
-      - wud.trigger.include=dockercompose.wardrowbe
+      - wud.watch=false
     environment:
       TZ: America/Chicago
       BACKEND_URL: http://wardrowbe-backend:8000
