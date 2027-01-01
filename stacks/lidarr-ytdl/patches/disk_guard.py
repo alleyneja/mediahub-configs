@@ -48,10 +48,6 @@ _MARKERS = re.compile(
     r"\b(live|(?:re ?)?mix(?:e[sd])?|acoustic|unplugged|instrumentals?|demos?|clean|sped up|slowed|"
     r"reverb|nightcore|karaoke|a ?cappella|sessions?|edit|extended|reprise|dub|cover|rough|version|"
     r"alternate|take|mono|stereo|orchestral|stripped|chopped|screwed|radio|club|concert|tour)\b")
-# Of those, the ones that say what a whole album is ("Live in Paris", "The Remixes").
-_ALBUM_MARKERS = re.compile(
-    r"\b(live|unplugged|concert|acoustic|instrumentals?|demos?|sped up|slowed|karaoke|a ?cappella|"
-    r"remix(?:e[sd])?|sessions?|chopped|screwed)\b")
 # Qualifiers that do not name another recording.
 _HARMLESS = re.compile(
     r"(?:(?:feat|ft|featuring|prod|produced by)\b.*|explicit(?: version)?|album version|original version|"
@@ -144,11 +140,7 @@ def _album_names(file):
     return [n for n in (file.get("album"), folder) if n and norm(n)]
 
 
-def _is_version_album(names, types=()):
-    return bool(_ALBUM_MARKERS.search(norm(" ".join([*names, *types]))))
-
-
-def _compare(track, file, tracks, album, artist, album_types, various):
+def _compare(track, file, tracks, album, artist, various):
     """Judge one untracked file against one track of the album."""
     title = track.get("title") or ""
     from_name, numbered = name_title(file["rel"])
@@ -164,15 +156,15 @@ def _compare(track, file, tracks, album, artist, album_types, various):
         return "none", ""
 
     names = _album_names(file)
-    same_album = any(norm(n) == norm(album) for n in names)
+    same_album = bool(names) and all(norm(n) == norm(album) for n in names)
     if not same_album and (various or _GENERIC.fullmatch(parse_title(title, album, artist)[0])):
         return "none", ""  # another compilation's "Hello" is anybody's; so is another "Intro"
     if verdict == "unsure":
         return verdict, why
 
-    # A live take from another concert, or a studio take on a live album, is another recording.
-    if not same_album and (_is_version_album([album], album_types) or _is_version_album(names)):
-        return "unsure", "from a different live/remix album"
+    # Perhaps another take, and Lidarr would later move it out from among that album's files.
+    if not same_album:
+        return "unsure", "not in this album's folder and tags"
     want, have = _seconds(track), file.get("length") or 0
     if want <= 0 or have <= 0:
         return "unsure", "length unknown"
@@ -187,7 +179,7 @@ def _compare(track, file, tracks, album, artist, album_types, various):
     if twins:
         discs = {_int(t.get("mediumNumber")) or 1 for t in tracks}
         number = _int(track.get("trackNumber"))
-        if not (same_album and number and file.get("track") == number and (
+        if not (number and file.get("track") == number and (
                 len(discs) == 1 or file.get("disc") == (_int(track.get("mediumNumber")) or 1))):
             return "unsure", "the album repeats this title"
     return "clear", ""
@@ -204,17 +196,18 @@ def _pick(track, files):
     return (top[0], "") if len(top) == 1 else (None, "several equally good copies")
 
 
-def match(wanted, tracks, files, album, artist="", album_types=(), various=False):
+def match(wanted, tracks, files, album, artist="", various=False):
     """Plan for the `wanted` tracks of an album.
 
     wanted: the tracks about to be downloaded (Lidarr dicts). tracks: all of the album's.
     files: the artist's untracked files: rel (path inside the artist folder), title, album,
-    track, disc (tags, may be empty), length (s), lossless, bitrate (kbps).
+    track, disc (tags, may be empty), length (s), lossless, bitrate (kbps), unmapped
+    (Lidarr itself lists the file as belonging to nothing; only such a file is linked).
     """
     judged = {}
     for track in tracks:
         for file in files:
-            verdict = _compare(track, file, tracks, album, artist, album_types, various)
+            verdict = _compare(track, file, tracks, album, artist, various)
             if verdict[0] != "none":
                 judged.setdefault(id(track), []).append((file, *verdict))
 
@@ -223,7 +216,8 @@ def match(wanted, tracks, files, album, artist="", album_types=(), various=False
     for track in tracks:
         settled |= {f["rel"] for f, v, _ in judged.get(id(track), []) if v == "clear"}
     for track in wanted:
-        clear = [f for f, v, _ in judged.get(id(track), []) if v == "clear" and f["rel"] not in used]
+        fits = [f for f, v, _ in judged.get(id(track), []) if v == "clear" and f["rel"] not in used]
+        clear = [f for f in fits if f.get("unmapped")]
         if clear:
             file, why = _pick(track, clear)
             if file and track.get("id"):
@@ -231,6 +225,9 @@ def match(wanted, tracks, files, album, artist="", album_types=(), various=False
                 used.add(file["rel"])
             else:
                 unsure.append((track, file or clear[0], why or "Lidarr gave no track id"))
+            continue
+        if fits:
+            unsure.append((track, fits[0], "Lidarr does not list the file as unmapped"))
             continue
         # A file already known to be another track ("Song (live)" for "Song") is no evidence.
         maybe = [(f, why) for f, _, why in judged.get(id(track), []) if f["rel"] not in settled]
@@ -318,14 +315,19 @@ def untracked_files(artist, request, music_root, read=read_file):
     """Audio files in the artist's folder that Lidarr does not track.
 
     The folder is mounted at different places: Lidarr's artist path (/data/music/X) is
-    <music_root>/X here. Paths are compared relative to it.
+    <music_root>/X here. Paths are compared relative to it. "Not tracked" is per artist: a
+    file in this folder can be linked to another artist (Big Sean's "Mercy" in Ye's folder),
+    so each file also says whether Lidarr lists it as unmapped.
     """
     lidarr_dir = (artist.get("path") or "").rstrip("/")
     if not lidarr_dir:
         raise GuardError("Lidarr gave no folder for this artist")
-    tracked = {unicodedata.normalize("NFC", f["path"][len(lidarr_dir) + 1:])
-               for f in _ask(request, f"trackfile?artistId={artist['id']}")
-               if (f.get("path") or "").startswith(lidarr_dir + "/")}
+
+    def inside(endpoint):
+        return {unicodedata.normalize("NFC", f["path"][len(lidarr_dir) + 1:])
+                for f in _ask(request, endpoint) if (f.get("path") or "").startswith(lidarr_dir + "/")}
+    tracked = inside(f"trackfile?artistId={artist['id']}")
+    unmapped = inside("trackfile?unmapped=true")
     here = os.path.join(music_root, os.path.basename(lidarr_dir))
 
     def stop(error):
@@ -342,9 +344,9 @@ def untracked_files(artist, request, music_root, read=read_file):
             for name in sorted(names):
                 path = os.path.join(folder, name)
                 rel = os.path.relpath(path, here)
-                if (name.lower().endswith(AUDIO_EXTS) and not name.startswith(".")
-                        and unicodedata.normalize("NFC", rel) not in tracked):
-                    found.append({**read(path), "rel": rel})
+                key = unicodedata.normalize("NFC", rel)
+                if name.lower().endswith(AUDIO_EXTS) and not name.startswith(".") and key not in tracked:
+                    found.append({**read(path), "rel": rel, "unmapped": key in unmapped})
         return found
     except OSError as e:
         raise GuardError(f"cannot read the library: {e}") from e
@@ -355,7 +357,6 @@ def find(album, tracks, wanted, request, music_root, read=read_file):
     artist = album["artist"]
     return match(wanted, tracks, untracked_files(artist, request, music_root, read),
                  album.get("title") or "", artist.get("artistName") or "",
-                 album.get("secondaryTypes") or (),
                  various=artist.get("foreignArtistId") == VARIOUS_ARTISTS)
 
 

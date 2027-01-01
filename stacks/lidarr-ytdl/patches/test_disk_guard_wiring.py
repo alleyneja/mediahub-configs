@@ -83,6 +83,8 @@ class WiringTest(unittest.TestCase):
             return {"id": 5}
         if endpoint == "command/5":
             return {"status": "completed"}
+        if endpoint == "trackfile?unmapped=true":
+            return [{"path": f"/data/music/Artist/Album (2001)/{n}"} for n in self.length]
         if endpoint.startswith("trackfile"):
             return []
         if endpoint.startswith("track?"):

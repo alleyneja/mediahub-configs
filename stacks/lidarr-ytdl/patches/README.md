@@ -153,9 +153,10 @@ downloader fetched them all again (NITROUS Dec 12-13, Homecoming Dec 21).
 Just before an album's missing tracks are downloaded (`_apply_disk_guard` in
 `process_album_download`, so scheduler, hand-queued and client-grab albums alike), the artist's
 folder is searched for audio files Lidarr does not track:
-- **Clear match** (same title and version markers, within 3 s, one best copy: lossless, then
-  bitrate): linked in Lidarr with ManualImport, checked afterwards, not downloaded.
-- **Unsure** (right title, but length/version differs, two equal copies, no known length): not
+- **Clear match** (same title and version markers, within 3 s, in this album's folder and tags,
+  listed by Lidarr as unmapped, one best copy: lossless, then bitrate): linked in Lidarr with ManualImport, checked afterwards, not downloaded.
+- **Unsure** (right title, but length/version differs, two equal copies, no known length, another album's folder or tags, not in Lidarr's
+  unmapped list): not
   downloaded, and named once in #media-alerts ("Maybe already on disk"; remembered in
   `/config/disk_guard_reported.json`). Queueing by hand does not override this: link the file in
   Lidarr, or move it out of the artist's folder.
@@ -163,9 +164,12 @@ folder is searched for audio files Lidarr does not track:
   this run; logged as an album error, retried after the normal cooldown.
 
 Details: a qualifier that only repeats the album's name ("- Homecoming Live") is not a version
-difference. Files from another live/remix album are never a clear match. On a Various Artists
+difference. On a Various Artists
 album, and for "Intro"/"Interlude"/"Skit" titles, only files of that same album count. Two tracks with the same title and length need the
-file's track-number tag. Lidarr's quality field is worked out from the file, because asking
+file's track-number tag. "Unmapped" matters
+because files are listed per artist: one linked to another artist (Big Sean's "Mercy" in Ye's
+folder) otherwise looks free. The cost: files Lidarr has in no list at all are held, not linked;
+on Dec 31 that was all 56 HOMECOMING and NITROUS originals. Lidarr's quality field is worked out from the file, because asking
 Lidarr (GET manualimport) took 42 s for 80 files and the app gives up at 30 s.
 
 Not covered: pasting a YouTube URL for one track, and playlist imports (both explicit choices).
@@ -173,7 +177,8 @@ Not covered: pasting a YouTube URL for one track, and playlist imports (both exp
 Linked files are safe from cleanup: the downloader only deletes its staging folder, and the audit
 deletes only files more than 10 s off MusicBrainz (linked ones are within 3 s). The audit's
 `link_unlinked` now skips tracks that already have a file, or it could have swapped a linked
-original for the leftover YouTube copy.
+original for the leftover YouTube copy. Its rename step moves covers and other leftovers only out
+of a folder with no audio left in it, so it cannot carry off another album's files.
 
 Off: `DISK_GUARD=false` in the compose `environment`. It is not an app-config key because the
 app's `load_config` drops keys it does not know from `config.json`.

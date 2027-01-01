@@ -16,9 +16,9 @@ def T(id, title, sec, num=None, disc=1, has=False):
             "trackNumber": str(num or id), "mediumNumber": disc}
 
 
-def F(rel, sec, title="", album="", num=0, disc=0, lossless=False, bitrate=320):
+def F(rel, sec, title="", album="", num=0, disc=0, lossless=False, bitrate=320, unmapped=True):
     return {"rel": rel, "length": sec, "title": title, "album": album, "track": num,
-            "disc": disc, "lossless": lossless, "bitrate": bitrate}
+            "disc": disc, "lossless": lossless, "bitrate": bitrate, "unmapped": unmapped}
 
 
 def plan(tracks, files, album="Album", wanted=None, **kw):
@@ -122,7 +122,7 @@ class MatchTest(unittest.TestCase):
         self.assertEqual((links(p), unsure(p)), ({}, {1, 2}))
 
     def test_studio_file_wins_over_untracked_live_one(self):
-        p = plan([T(1, "Song", 200)], [F("Live/01 - Song (live).flac", 200, lossless=True), F("Album/01 - Song.mp3", 200)])
+        p = plan([T(1, "Song", 200)], [F("Album/03 - Song (live).flac", 200, lossless=True), F("Album/01 - Song.mp3", 200)])
         self.assertEqual(links(p), {1: "Album/01 - Song.mp3"})
 
     def test_clean_tag_cannot_hide_a_live_file_name_or_album(self):
@@ -135,8 +135,23 @@ class MatchTest(unittest.TestCase):
         for other in ("Studio", "Live in Rome"):
             p = plan([T(1, "Song", 200)], [F(f"{other}/01 - Song.mp3", 200, "Song", other)], album="Live in Paris")
             self.assertEqual((links(p), unsure(p)), ({}, {1}))
-        p = plan([T(1, "Song", 200)], [F("Studio/01 - Song.mp3", 200)], album="Wembley", album_types=["Live"])
-        self.assertEqual(unsure(p), {1})
+
+    def test_another_albums_file_is_held_never_linked(self):
+        for f in (F("Hits (2001)/01 - Song.mp3", 200, "Song", "Hits"),   # both say Hits
+                  F("Hits (2001)/01 - Song.mp3", 200, "Song", "Album"),  # sits with Hits' files
+                  F("Album (2001)/01 - Song.mp3", 200, "Song", "Hits"),
+                  F("01 - Song.mp3", 200, "Song")):                      # says nothing
+            p = plan([T(1, "Song", 200)], [f])
+            self.assertEqual((links(p), unsure(p)), ({}, {1}), f)
+        self.assertEqual(set(links(plan([T(1, "Song", 200)], [F("01 - Song.mp3", 200, "Song", "Album")]))), {1})
+
+    def test_file_lidarr_does_not_call_unmapped_is_held(self):
+        p = plan([T(1, "Song", 200)], [F("Album/01 - Song.mp3", 200, unmapped=False)])
+        self.assertEqual((links(p), unsure(p)), ({}, {1}))
+        # ... and does not outrank a free copy
+        p = plan([T(1, "Song", 200)], [F("Album/Song.flac", 200, lossless=True, unmapped=False),
+                                       F("Album/01 - Song.mp3", 200)])
+        self.assertEqual(links(p), {1: "Album/01 - Song.mp3"})
 
     def test_tag_and_name_disagree(self):
         p = plan([T(1, "Song", 200)], [F("Album/01 - Other.mp3", 200, "Song")])
@@ -176,8 +191,9 @@ class QualityTest(unittest.TestCase):
 class Lidarr:
     """Enough of the API: one artist folder, one album."""
 
-    def __init__(self, tracks, tracked=(), fail=None, import_works=True):
+    def __init__(self, tracks, tracked=(), fail=None, import_works=True, unmapped=()):
         self.tracks, self.tracked, self.fail, self.works = tracks, tracked, fail, import_works
+        self.unmapped = unmapped
         self.posts = []
 
     def __call__(self, endpoint, method="GET", data=None, params=None):
@@ -191,6 +207,8 @@ class Lidarr:
             return {"id": 5}
         if endpoint == "command/5":
             return {"status": "completed"}
+        if endpoint == "trackfile?unmapped=true":
+            return [{"path": p} for p in self.unmapped]
         if endpoint.startswith("trackfile"):
             return [{"path": p} for p in self.tracked]
         if endpoint.startswith("track?"):
@@ -200,6 +218,9 @@ class Lidarr:
 
 ALBUM = {"id": 9, "title": "Album", "artist": {"id": 3, "artistName": "Artist", "path": "/data/music/Artist"},
          "releases": [{"id": 70, "monitored": False}, {"id": 71, "monitored": True}]}
+
+
+SONG = "/data/music/Artist/Album (2001)/01 - Song.mp3"
 
 
 class GuardTest(unittest.TestCase):
@@ -221,7 +242,8 @@ class GuardTest(unittest.TestCase):
         self.put("Album (2001)/02 - Tune.mp3")
         self.put("Album (2001)/cover.jpg")
         tracks = [T(1, "Song", 200), T(2, "Tune", 200)]
-        api = Lidarr(tracks, ["/data/music/Artist/Album (2001)/02 - Tune.mp3"])
+        api = Lidarr(tracks, ["/data/music/Artist/Album (2001)/02 - Tune.mp3"],
+                     unmapped=["/data/music/Artist/Album (2001)/CD 01/01 - Song.mp3"])
         p = self.run_guard(api, tracks)
         self.assertEqual((set(links(p)), unsure(p)), ({1}, set()))
         self.assertEqual(dg.link(ALBUM, p, api, sleep=lambda s: None), {1})
@@ -235,15 +257,25 @@ class GuardTest(unittest.TestCase):
     def test_import_that_did_not_take_is_not_reported_as_linked(self):
         self.put("Album (2001)/01 - Song.mp3")
         tracks = [T(1, "Song", 200)]
-        api = Lidarr(tracks, import_works=False)
+        api = Lidarr(tracks, import_works=False, unmapped=[SONG])
         self.assertEqual(dg.link(ALBUM, self.run_guard(api, tracks), api, sleep=lambda s: None), set())
+
+    def test_file_linked_to_another_artist_is_held(self):
+        # Lidarr lists it under that artist only, e.g. Big Sean's "Mercy" in Ye's folder
+        self.put("Album (2001)/01 - Song.mp3")
+        tracks = [T(1, "Song", 200)]
+        p = self.run_guard(Lidarr(tracks), tracks)
+        self.assertEqual((p.links, unsure(p)), ([], {1}))
 
     def test_errors_raise(self):
         tracks = [T(1, "Song", 200)]
         with self.assertRaises(dg.GuardError):
             self.run_guard(Lidarr(tracks, fail="trackfile"), tracks)
         self.put("Album (2001)/01 - Song.mp3")
-        p = self.run_guard(Lidarr(tracks), tracks)
+        p = self.run_guard(Lidarr(tracks, unmapped=[SONG]), tracks)
+        self.assertEqual(len(p.links), 1)
+        with self.assertRaises(dg.GuardError):
+            self.run_guard(Lidarr(tracks, fail="trackfile?unmapped"), tracks)
         for fail in ("command", "track?"):
             with self.assertRaises(dg.GuardError):
                 dg.link(ALBUM, p, Lidarr(tracks, fail=fail), sleep=lambda s: None)

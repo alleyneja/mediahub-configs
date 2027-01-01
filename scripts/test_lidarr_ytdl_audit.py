@@ -140,5 +140,49 @@ class LinkUnlinked(unittest.TestCase):
         self.assertEqual([f["trackIds"] for f in posts[0]["files"]], [[2]])
 
 
+class RenameSweep(unittest.TestCase):
+    """rename_downloader_files moves sidecars and covers along, never another album's files."""
+
+    def rename(self, before, moved="A/01 - Song.mp3"):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            for rel in before + ["B/keep.nfo"]:
+                os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                open(os.path.join(root, rel), "w").close()
+            new = "B/X - B - 01 - Song.mp3"
+
+            def http(method, url, headers=None, body=None):
+                if "/rename?" in url:
+                    return [{"existingPath": os.path.join(root, moved), "newPath": os.path.join(root, new),
+                             "trackFileId": 1}]
+                if method == "POST":  # Lidarr moves the audio itself
+                    os.rename(os.path.join(root, moved), os.path.join(root, new))
+                    return {"id": 5}
+                return {"status": "completed"}
+            real, audit.http = audit.http, http
+            try:
+                self.assertEqual(audit.rename_downloader_files(9, 3, {}, True), 1)
+            finally:
+                audit.http = real
+            return {os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs}
+
+    def test_other_albums_files_stay_when_audio_remains(self):
+        stay = ["A/X - A - 02 - Tune.flac", "A/X - A - 02 - Tune.lrc", "A/cover.jpg", "A/album.nfo"]
+        after = self.rename(["A/01 - Song.mp3", "A/01 - Song.lrc"] + stay)
+        self.assertEqual(after, set(stay) | {"B/X - B - 01 - Song.mp3", "B/X - B - 01 - Song.lrc", "B/keep.nfo"})
+
+    def test_audio_in_a_disc_folder_counts(self):
+        after = self.rename(["A/01 - Song.mp3", "A/cover.jpg", "A/CD 02/X - A - 01 - Tune.opus"])
+        self.assertIn("A/cover.jpg", after)
+
+    def test_sidecar_shared_with_a_remaining_copy_stays(self):
+        after = self.rename(["A/01 - Song.mp3", "A/01 - Song.lrc", "A/01 - Song.flac"])
+        self.assertIn("A/01 - Song.lrc", after)
+
+    def test_emptied_folder_is_still_swept(self):
+        after = self.rename(["A/01 - Song.mp3", "A/cover.jpg"])
+        self.assertEqual(after, {"B/X - B - 01 - Song.mp3", "B/cover.jpg", "B/keep.nfo"})
+
+
 if __name__ == "__main__":
     unittest.main()

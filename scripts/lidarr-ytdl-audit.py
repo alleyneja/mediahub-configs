@@ -94,7 +94,14 @@ def link_unlinked(album_id, folder, lh, apply):
 
 
 SIDECARS = (".lrc", ".txt")
+AUDIO_EXTS = (".mp3", ".flac", ".m4a", ".opus", ".ogg", ".aac", ".wav", ".wma", ".ape", ".aiff", ".wv")
 DOWNLOADER_NAME = re.compile(r"^\d+ - ")  # what the downloader writes: "NN - Title"
+
+
+def has_audio(folder, stem=None):
+    """Is audio left in `folder`, disc folders included? With stem: a file of that name."""
+    return any(f.lower().endswith(AUDIO_EXTS) and stem in (None, os.path.splitext(f)[0])
+               for _, _, files in os.walk(folder) for f in files)
 
 
 def rename_downloader_files(album_id, artist_id, lh, apply, only_downloader_names=True):
@@ -105,7 +112,9 @@ def rename_downloader_files(album_id, artist_id, lh, apply, only_downloader_name
     of truth for the target path, so this asks it rather than re-implementing the pattern.
     Only files that still carry the downloader's name are touched. Lidarr leaves sidecars and
     cover art behind, so they are moved to the audio's new folder, and the old folder is
-    removed once empty. Never raises: a failed rename is retried by the bulk script
+    removed once empty. While any audio remains in the old folder nothing else is moved out of
+    it: it is another album's (the disk guard may have linked just one of its files), or a
+    spare copy. Never raises: a failed rename is retried by the bulk script
     (lidarr-rename-with-sidecars.py).
     """
     try:
@@ -137,12 +146,14 @@ def rename_downloader_files(album_id, artist_id, lh, apply, only_downloader_name
             olddirs.add((sd, dd))
             old, new = os.path.splitext(os.path.basename(x["existingPath"]))[0], \
                 os.path.splitext(os.path.basename(x["newPath"]))[0]
+            if has_audio(sd, old):
+                continue  # the sidecar also belongs to the copy that stays
             for ext in SIDECARS:
                 s, t = os.path.join(sd, old + ext), os.path.join(dd, new + ext)
                 if os.path.exists(s) and not os.path.exists(t):
                     os.rename(s, t)
         for sd, dd in olddirs:
-            if sd == dd or not os.path.isdir(sd):
+            if sd == dd or not os.path.isdir(sd) or has_audio(sd):
                 continue
             for leftover in os.listdir(sd):  # cover.jpg and the like
                 src, dst = os.path.join(sd, leftover), os.path.join(dd, leftover)
@@ -166,7 +177,7 @@ def stranded_downloads(folder):
     """Downloader-named audio files still sitting in `folder` (host path)."""
     try:
         return sorted(f for f in os.listdir(folder)
-                      if DOWNLOADER_NAME.match(f) and f.lower().endswith((".mp3", ".flac", ".m4a", ".opus", ".ogg")))
+                      if DOWNLOADER_NAME.match(f) and f.lower().endswith(AUDIO_EXTS))
     except OSError:
         return []
 
