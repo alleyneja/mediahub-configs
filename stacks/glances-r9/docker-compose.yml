@@ -1,0 +1,18 @@
+# Glances on mediahub-r9 (2027-01-02): feeds the r9 health card on Homepage (i7).
+# Bound to r9's Tailscale IP only: the API has no login and lists processes.
+# Image is pinned by digest (5.0.0, same as the i7's).
+services:
+  glances:
+    image: nicolargo/glances@sha256:250b2323f3bec09464c1e88aa8fe38cb0cd15200436db7f02a5ce9d5fa5a3e80
+    container_name: glances
+    restart: unless-stopped
+    labels:
+      - wud.watch=false
+    pid: host
+    volumes:
+      - /sys/class/hwmon:/sys/class/hwmon:ro
+      - /sys/class/thermal:/sys/class/thermal:ro
+    environment:
+      - GLANCES_OPT=-w --bind 0.0.0.0 --enable-plugin sensors
+    ports:
+      - "100.121.244.45:61208:61208"

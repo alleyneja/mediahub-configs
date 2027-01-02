@@ -113,6 +113,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /mnt/media:/mnt/media:ro
+      # NAS free space for the Homepage health card; rslave follows remounts.
+      - /mnt/nas:/mnt/nas:ro,rslave
       - /sys/class/hwmon:/sys/class/hwmon:ro
       - /sys/class/thermal:/sys/class/thermal:ro
       - /run/udev:/run/udev:ro
