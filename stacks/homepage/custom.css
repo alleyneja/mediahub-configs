@@ -107,4 +107,12 @@ body,
   .information-widget-search {
     flex-basis: 100% !important;
   }
+
+  /* Machine health cards keep their numbers on phones. */
+  [id^="machine-"] .service-container {
+    display: flex !important;
+  }
+  [id^="machine-"] .service-block-value + div {
+    font-size: 0.65rem;
+  }
 }

@@ -1,4 +1,104 @@
 ---
+- Machines:
+    - i7:
+        id: machine-i7
+        href: https://wud.lan
+        icon: mdi-server
+        widgets:
+          - type: customapi
+            url: http://glances:61208/api/5/quicklook
+            refreshInterval: 30000
+            mappings:
+              - field: cpu
+                label: CPU
+                format: percent
+              - field: mem
+                label: RAM
+                format: percent
+          - type: customapi
+            url: http://glances:61208/api/5/sensors
+            refreshInterval: 30000
+            mappings:
+              - field: data.5.value
+                label: Temp
+                format: number
+                suffix: "°C"
+          - type: whatsupdocker
+            url: http://wud:3000
+            username: "{{HOMEPAGE_VAR_WUD_USERNAME}}"
+            password: "{{HOMEPAGE_VAR_WUD_PASSWORD}}"
+            fields: ["updates"]
+    - r9:
+        id: machine-r9
+        href: https://wud-r9.lan
+        icon: mdi-expansion-card
+        widgets:
+          - type: customapi
+            url: http://100.121.244.45:61208/api/5/quicklook
+            refreshInterval: 30000
+            mappings:
+              - field: cpu
+                label: CPU
+                format: percent
+              - field: mem
+                label: RAM
+                format: percent
+          - type: customapi
+            url: http://100.121.244.45:61208/api/5/sensors
+            refreshInterval: 30000
+            mappings:
+              - field: data.4.value
+                label: Temp
+                format: number
+                suffix: "°C"
+          - type: whatsupdocker
+            url: http://100.121.244.45:3010
+            username: "{{HOMEPAGE_VAR_WUD_USERNAME}}"
+            password: "{{HOMEPAGE_VAR_WUD_PASSWORD}}"
+            fields: ["updates"]
+    - x51:
+        id: machine-x51
+        href: https://wud-x51.lan
+        icon: mdi-desktop-tower
+        widgets:
+          - type: customapi
+            url: http://100.124.234.117:61208/api/4/quicklook
+            refreshInterval: 30000
+            mappings:
+              - field: cpu
+                label: CPU
+                format: percent
+              - field: mem
+                label: RAM
+                format: percent
+          - type: customapi
+            url: http://100.124.234.117:61208/api/4/sensors
+            refreshInterval: 30000
+            mappings:
+              - field: 4.value
+                label: Temp
+                format: number
+                suffix: "°C"
+          - type: whatsupdocker
+            url: http://100.124.234.117:3010
+            username: "{{HOMEPAGE_VAR_WUD_USERNAME}}"
+            password: "{{HOMEPAGE_VAR_WUD_PASSWORD}}"
+            fields: ["updates"]
+    - UGREEN NAS:
+        id: machine-nas
+        href: http://192.168.0.23
+        icon: mdi-nas
+        widgets:
+          - type: customapi
+            url: http://glances:61208/api/5/fs
+            refreshInterval: 30000
+            mappings:
+              - field: data.1.free
+                label: Free
+                format: bytes
+              - field: data.1.percent
+                label: Used
+                format: percent
 - Watch & Read:
     - Plex:
         href: https://plex.lan
@@ -147,10 +247,6 @@
           url: http://adguardhome:3000
           username: "{{HOMEPAGE_VAR_ADGUARD_HOME_USERNAME}}"
           password: "{{HOMEPAGE_VAR_ADGUARD_HOME_PASSWORD}}"
-    - UGREEN NAS:
-        href: http://192.168.0.23
-        description: Network attached storage
-        icon: mdi-nas
     - Scanopy:
         href: https://scanopy.lan
         description: Network topology & device inventory
@@ -163,33 +259,6 @@
           type: uptimekuma
           url: http://uptime-kuma:3001
           slug: mediahub
-    - Container Updates:
-        href: https://wud.lan
-        description: What's Up Docker - image update tracker
-        icon: mdi-package-up
-        widget:
-          type: whatsupdocker
-          url: http://wud:3000
-          username: "{{HOMEPAGE_VAR_WUD_USERNAME}}"
-          password: "{{HOMEPAGE_VAR_WUD_PASSWORD}}"
-    - Container Updates r9:
-        href: https://wud-r9.lan
-        description: Image updates on mediahub-r9
-        icon: mdi-package-up
-        widget:
-          type: whatsupdocker
-          url: http://100.121.244.45:3010
-          username: "{{HOMEPAGE_VAR_WUD_USERNAME}}"
-          password: "{{HOMEPAGE_VAR_WUD_PASSWORD}}"
-    - Container Updates x51:
-        href: https://wud-x51.lan
-        description: Image updates on mediahub-x51
-        icon: mdi-package-up
-        widget:
-          type: whatsupdocker
-          url: http://100.124.234.117:3010
-          username: "{{HOMEPAGE_VAR_WUD_USERNAME}}"
-          password: "{{HOMEPAGE_VAR_WUD_PASSWORD}}"
     - Netdata:
         href: https://netdata.lan
         description: Resource monitoring
