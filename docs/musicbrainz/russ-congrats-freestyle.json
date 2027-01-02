@@ -1,0 +1,45 @@
+{
+  "folder": "Russ (US rapper)/Congrats Freestyle (2021)",
+  "title": "Congrats Freestyle",
+  "artist_credits": [
+    {
+      "name": "Russ",
+      "mbid": "9ddf4b19-dd14-45d9-b056-49541b16dc80"
+    }
+  ],
+  "year": "2020",
+  "sources": [
+    "https://music.apple.com/us/album/congrats-freestyle/1538798332",
+    "https://www.deezer.com/album/184924092",
+    "https://www.revolt.tv/article/2020-11-09/66369/russ-delivers-new-congrats-freestyle"
+  ],
+  "needs_review": [],
+  "tracks": [
+    {
+      "number": "1",
+      "title": "Congrats Freestyle",
+      "length_ms": 170344,
+      "artist_credits": [
+        {
+          "name": "Russ",
+          "mbid": "9ddf4b19-dd14-45d9-b056-49541b16dc80"
+        }
+      ]
+    }
+  ],
+  "types": [
+    "single"
+  ],
+  "status": "official",
+  "format": "Digital Media",
+  "month": 11,
+  "day": 10,
+  "barcode": "859743408334",
+  "label": "Russ My Way Inc",
+  "check": {
+    "result": "clear",
+    "time": "2027-01-02T01:20:12.277179+00:00",
+    "hash": "b45f5b0bf363437198fcf3d3d7713488abe8e5ac4045ea0d647808e3911c67db"
+  },
+  "label_mbid": "6776bdb7-dab1-4645-871f-3bb8ecc23d16"
+}
