@@ -94,3 +94,16 @@ li.bookmark > a:hover {
   mask: url("https://cdn.jsdelivr.net/npm/@mdi/svg@latest/svg/music-note.svg") center / contain no-repeat;
   -webkit-mask: url("https://cdn.jsdelivr.net/npm/@mdi/svg@latest/svg/music-note.svg") center / contain no-repeat;
 }
+
+/* Phone top bar (2027-01-02). Homepage paints <html> slate (#1e293b), which
+   shows behind the iPhone status bar and when the page is pulled down. Match
+   the aurora's dark base and stop the bounce. Pairs with custom.js. */
+html {
+  background-color: #08090c !important;
+}
+
+html,
+body,
+#inner_wrapper {
+  overscroll-behavior: none;
+}
