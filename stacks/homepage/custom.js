@@ -22,3 +22,15 @@
   apply();
   new MutationObserver(apply).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["placeholder"] });
 })();
+
+// Home-screen iPhone apps can keep an old custom.css (seen 2027-01-02: new
+// custom.js, stylesheet never re-requested). Load a fresh copy, then drop the
+// old one so its rules cannot linger.
+(() => {
+  const old = document.querySelector('link[rel="stylesheet"][href="/api/config/custom.css"]');
+  if (!old) return;
+  const fresh = old.cloneNode();
+  fresh.href = "/api/config/custom.css?t=" + Date.now();
+  fresh.onload = () => old.remove();
+  old.after(fresh);
+})();
