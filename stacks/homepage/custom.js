@@ -11,3 +11,14 @@
   apply();
   new MutationObserver(apply).observe(document.head, { childList: true, subtree: true, attributes: true });
 })();
+
+// Label the three search bars (order must match widgets.yaml).
+(() => {
+  const labels = ["Search Google", "Search movies & TV", "Search music"];
+  const apply = () =>
+    document.querySelectorAll(".information-widget-search input").forEach((el, i) => {
+      if (labels[i] && el.placeholder !== labels[i]) el.placeholder = labels[i];
+    });
+  apply();
+  new MutationObserver(apply).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["placeholder"] });
+})();
