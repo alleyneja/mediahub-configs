@@ -1,4 +1,5 @@
-- Media:
+---
+- Watch & Read:
     - Plex:
         href: https://plex.lan
         description: Media server
@@ -7,15 +8,18 @@
           type: plex
           url: http://192.168.0.22:32400
           key: "{{HOMEPAGE_VAR_PLEX_TOKEN}}"
-    - Threadfin:
-        href: https://threadfin.lan/web
-        description: IPTV proxy & channel manager
-        icon: mdi-television-play
-    # RETIRED 2026-09-21 (fleet-architecture D9); to restore, uncomment this block
-#    - Jellyfin:
-#        href: https://jellyfin.lan
-#        description: Open source media server
-#        icon: jellyfin.png
+    - Seerr:
+        href: https://seer.lan
+        description: Request management
+        icon: overseerr.png
+        widget:
+          type: seerr
+          url: http://seer:5055
+          key: "{{HOMEPAGE_VAR_SEERR_KEY}}"
+    - Aurral:
+        href: https://aurral.lan
+        description: Music request management
+        icon: airsonic.png
     - Audiobookshelf:
         href: https://audiobookshelf.lan
         description: Audiobook & podcast server
@@ -39,16 +43,7 @@
           username: "{{HOMEPAGE_VAR_CWA_USERNAME}}"
           password: "{{HOMEPAGE_VAR_CWA_PASSWORD}}"
           fields: ["books", "authors"]
-    # RETIRED 2026-09-21 (fleet-architecture D9); to restore, uncomment this block
-#    - RomM:
-#        href: https://romm.lan
-#        description: Game library & ROM manager
-#        icon: romm.png
-#        widget:
-#          type: romm
-#          url: http://romm:8080
-#          fields: ["platforms", "totalRoms", "totalfilesize"]
-- Management:
+- Manage:
     - Sonarr:
         href: https://sonarr.lan
         description: TV series manager
@@ -73,14 +68,6 @@
           type: lidarr
           url: http://lidarr:8686
           key: "{{HOMEPAGE_VAR_LIDARR_KEY}}"
-    - Prowlarr:
-        href: https://prowlarr.lan
-        description: Indexer manager
-        icon: prowlarr.png
-        widget:
-          type: prowlarr
-          url: http://prowlarr:9696
-          key: "{{HOMEPAGE_VAR_PROWLARR_KEY}}"
     - Bazarr:
         icon: bazarr.png
         href: https://bazarr.lan
@@ -89,14 +76,14 @@
           type: bazarr
           url: http://bazarr:6767
           key: "{{HOMEPAGE_VAR_BAZARR_KEY}}"
-    - Seerr:
-        href: https://seer.lan
-        description: Request management
-        icon: overseerr.png
+    - Prowlarr:
+        href: https://prowlarr.lan
+        description: Indexer manager
+        icon: prowlarr.png
         widget:
-          type: seerr
-          url: http://seer:5055
-          key: "{{HOMEPAGE_VAR_SEERR_KEY}}"
+          type: prowlarr
+          url: http://prowlarr:9696
+          key: "{{HOMEPAGE_VAR_PROWLARR_KEY}}"
     - SABnzbd:
         href: https://sabnzbd.lan
         description: Usenet download client
@@ -114,10 +101,10 @@
           url: http://192.168.0.21:8082
           username: "{{HOMEPAGE_VAR_QBITTORRENT_USERNAME}}"
           password: "{{HOMEPAGE_VAR_QBITTORRENT_PASSWORD}}"
-    - Aurral:
-        href: https://aurral.lan
-        description: Music request management
-        icon: airsonic.png
+    - Threadfin:
+        href: https://threadfin.lan/web
+        description: IPTV proxy & channel manager
+        icon: mdi-television-play
     - Ebooks Bookshelf:
         icon: readarr.png
         href: https://bookshelf-ebooks.lan
@@ -146,15 +133,11 @@
         href: http://100.121.244.45:7860
         description: Make an audiobook from an epub (r9 GPU; Tailscale only, no login)
         icon: mdi-book-music
-- Infrastructure:
-    - Portainer:
-        href: https://portainer.lan
-        description: Container management
-        icon: portainer.png
-    - Pterodactyl:
-        href: https://pterodactyl.lan
-        description: Game server management
-        icon: pterodactyl.png
+- Server:
+    - GL-MT6000:
+        href: https://192.168.0.1
+        description: Router admin page
+        icon: mdi-router-wireless
     - AdGuard Home:
         href: https://adguard.lan
         description: DNS filtering
@@ -227,7 +210,15 @@
         href: https://miru.lan
         description: Plex stats, one-month trial next to Tautulli (Jay only)
         icon: mdi-chart-box-outline
-- Personal Cloud:
+    - Pterodactyl:
+        href: https://pterodactyl.lan
+        description: Game server management
+        icon: pterodactyl.png
+    - Authentik:
+        href: https://auth.lan
+        description: SSO identity provider
+        icon: authentik.png
+- Home:
     - Immich:
         href: https://immich.lan
         description: Photo library
@@ -241,19 +232,14 @@
         href: https://nextcloud.lan
         description: File storage & sync
         icon: nextcloud.png
-    - Stirling PDF:
-        href: https://stirling.lan
-        description: PDF toolkit - merge, split, convert, OCR
-        icon: stirling-pdf.png
     - Vaultwarden:
         href: https://vaultwarden.lan
         description: Password manager
         icon: vaultwarden.png
-    - Authentik:
-        href: https://auth.lan
-        description: SSO identity provider
-        icon: authentik.png
-- Home & Kitchen:
+    - Stirling PDF:
+        href: https://stirling.lan
+        description: PDF toolkit - merge, split, convert, OCR
+        icon: stirling-pdf.png
     - Mealie:
         href: https://mealie.lan
         description: Recipes & meal planning
@@ -275,3 +261,19 @@
         href: https://wardrowbe.lan
         description: Wardrobe catalogue & outfit ideas (trial)
         icon: mdi-hanger
+
+# RETIRED entries, kept for restore (paste under a group and uncomment):
+    # RETIRED 2026-09-21 (fleet-architecture D9); to restore, uncomment this block
+#    - Jellyfin:
+#        href: https://jellyfin.lan
+#        description: Open source media server
+#        icon: jellyfin.png
+    # RETIRED 2026-09-21 (fleet-architecture D9); to restore, uncomment this block
+#    - RomM:
+#        href: https://romm.lan
+#        description: Game library & ROM manager
+#        icon: romm.png
+#        widget:
+#          type: romm
+#          url: http://romm:8080
+#          fields: ["platforms", "totalRoms", "totalfilesize"]

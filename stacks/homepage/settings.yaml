@@ -5,15 +5,27 @@ headerStyle: clean
 cardBlur: xl
 allowedHosts: 192.168.0.21:3080,homepage.lan
 layout:
-  Media:
+  Watch & Read:
+    tab: Watch & Read
+    header: false
     style: row
     columns: 3
-  Management:
+  Manage:
+    tab: Manage
+    header: false
     style: row
     columns: 3
-  Infrastructure:
+  Server:
+    tab: Server
+    header: false
     style: row
     columns: 3
-  Personal Cloud:
+  Home:
+    tab: Home
+    header: false
+    style: row
+    columns: 3
+  Links:
+    tab: Server
     style: row
     columns: 3

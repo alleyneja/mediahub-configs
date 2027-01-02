@@ -1,4 +1,4 @@
-# Homepage: tabs with compact tiles (small change, awaiting approval)
+# Homepage: tabs with compact tiles (small change, approved by Jay 2027-01-02)
 
 Why: Jay mostly uses Homepage to launch apps; on a phone it is about six screens long.
 Goals: short views, quick launching. Non-goals: new dashboard app, new look.
@@ -10,7 +10,7 @@ Constraint: stay inside Homepage. Snapshot: git tag homepage-before-redesign and
 - B. Favourites on top, rest collapsed. One-tap favourites; rest needs digging.
 - C. Different dashboard app. More freedom; widgets and styling redone. Rejected.
 
-## Design (proposed)
+## Design (approved)
 Tabs:
 - Watch & Read: Plex, Seerr, Aurral, Audiobookshelf, Kavita, Calibre-Web
 - Manage: Sonarr, Radarr, Lidarr, Bazarr, Prowlarr, SABnzbd, qBittorrent, Threadfin,
