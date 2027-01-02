@@ -25,8 +25,8 @@ Scripts live in `scripts/` unless a path is given. Per-host logs: `~/logs/` (out
 | `flint-watch.sh` | prod (reads the router) | hourly :26 | router restarts, from its uptime; log `~/logs/flint-watch/` | #service-outages ("Fleet Health") | `docs/runbooks/router-flint2.md`, #102 |
 | `integration-check.py` | prod | hourly :20 | *arr/Bazarr health, *arr->Plex, Seerr->Plex/Radarr/Sonarr, Immich version match, Loki freshness | Discord on change + Kuma push 49 | `docs/log-monitoring.md`, #71 |
 | Loki + Grafana + Alloy | r9 (Loki/Grafana), prod+r9+x51 (Alloy) | continuous | container logs, 90-day retention | (feeds the digest) | `docs/log-monitoring.md` |
-| Tautulli (`https://tautulli.lan`) | r9 | continuous | Plex session history: start/pause/resume/stop, direct play vs transcode, local/remote, Live TV; per-user stats. History starts 2026-12-05 | none yet (history only; Discord notifications undecided) | `stacks/tautulli-r9`, #48 |
-| Miru (`https://miru.lan`, trial) | r9 | continuous | Second Plex stats/watch-history tool run next to Tautulli for a one-month trial (to ~2027-01-12); guardrails (stream termination) disabled | none | `stacks/miru-r9` |
+| Tautulli (`https://tautulli.lan`) | r9 | STOPPED 2027-01-02 | Retired in favour of Miru; data kept in `/srv/docker/tautulli` | none | `stacks/tautulli-r9` |
+| Miru (`https://miru.lan`) | r9 | continuous | Plex watch history and stats (kept 2027-01-02, replaces Tautulli); stops streams paused over 45 min | none | `stacks/miru-r9` |
 | `log-digest.py` | prod | Sun 09:00 | repeating container errors, new vs fixed | #service-logs + rolling issue | `docs/log-monitoring.md`, #72 |
 | `permissions-monitor.sh` | prod, r9 | every 15 min | mode 000/777 files across the pool (forensics) | #permissions-issues (daily digest 08:07 via `permissions-digest-send.sh`) | `docs/permissions-monitor.md`, D12 |
 | `permissions-canary.sh` + `permissions-canary-rollup.sh` | prod | :11/:41 and daily 08:13 | NAS inode-eviction canary (is the lookupcache fix holding) | #permissions-issues | `docs/permissions-monitor.md` |

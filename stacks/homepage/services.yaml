@@ -202,13 +202,9 @@
         href: https://grafana.lan
         description: Fleet container logs (Loki), 90 days
         icon: grafana.png
-    - Tautulli:
-        href: https://tautulli.lan
-        description: Plex watch history & stats (Jay only)
-        icon: tautulli.png
     - Miru:
         href: https://miru.lan
-        description: Plex stats, one-month trial next to Tautulli (Jay only)
+        description: Plex watch history & stats (Jay only)
         icon: mdi-chart-box-outline
     - Pterodactyl:
         href: https://pterodactyl.lan

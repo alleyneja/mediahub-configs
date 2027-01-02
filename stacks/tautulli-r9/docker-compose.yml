@@ -1,3 +1,5 @@
+# 2027-01-02: Jay chose to KEEP Miru and retire Tautulli. Tautulli is STOPPED on purpose, data kept in
+# /srv/docker/tautulli. Restore: docker start tautulli (on r9), and put its Homepage tile back.
 # Tautulli on mediahub-r9: Plex session history and stats (who watched what, when they started/paused/stopped,
 # direct play vs transcode, Live TV included). Added 2026-12-05.
 #
