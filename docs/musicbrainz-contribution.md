@@ -65,6 +65,9 @@ data). The import route for the audio itself is in
        compilation of one country's folk music, that compilation supports the area.
      - `gender` is `male`, `female`, `non-binary` or `other`, and only with `type` `person`.
      - `begin_year` is a number, such as `1950`.
+   - Creating the new artists inside the release editor and submitting in one go also works
+     (Vol IV): step 7 checks each by name and `disambiguation`. Afterwards record their
+     `mbid`s in the album file.
    - A credit that is probably another one's act takes only `{"credit_as": "<that name>"}`:
      it gets no link, and the page says the owner has to decide.
 

@@ -48,7 +48,8 @@
       "length_ms": 165522,
       "artist_credits": [
         {
-          "name": "Santa Theresa"
+          "name": "Santa Theresa",
+          "mbid": "c5833312-4d6c-48ff-9f0e-bad21bffbe37"
         }
       ]
     },
@@ -58,7 +59,8 @@
       "length_ms": 203579,
       "artist_credits": [
         {
-          "name": "Santa Familia"
+          "name": "Santa Familia",
+          "mbid": "01f973e0-d995-470c-b1fb-8b1d88e47b14"
         }
       ]
     },
@@ -68,7 +70,8 @@
       "length_ms": 152937,
       "artist_credits": [
         {
-          "name": "Arima Parang Group"
+          "name": "Arima Parang Group",
+          "mbid": "0820816e-5a94-4c46-98d9-f9554f8a42f2"
         }
       ]
     },
@@ -78,7 +81,8 @@
       "length_ms": 198401,
       "artist_credits": [
         {
-          "name": "Old Oak Serenaders"
+          "name": "Old Oak Serenaders",
+          "mbid": "c56914d4-f48b-45ec-b531-d764cf28f478"
         }
       ]
     },
@@ -132,7 +136,8 @@
       "length_ms": 196753,
       "artist_credits": [
         {
-          "name": "Rio Claro"
+          "name": "Rio Claro",
+          "mbid": "4e3294bc-add7-4eea-a8f8-6b3e09eeac69"
         }
       ]
     },
@@ -175,7 +180,8 @@
       "length_ms": 304006,
       "artist_credits": [
         {
-          "name": "Arima Parang Group"
+          "name": "Arima Parang Group",
+          "mbid": "0820816e-5a94-4c46-98d9-f9554f8a42f2"
         }
       ]
     },
